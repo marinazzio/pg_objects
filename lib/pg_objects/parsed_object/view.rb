@@ -4,6 +4,8 @@
 # VIEW object representation
 #
 class PgObjects::ParsedObject::View < PgObjects::ParsedObject::Base
+  object_kind :relation
+
   def name
     extract_name { stmt.view_stmt.view.relname }
   end

@@ -30,6 +30,10 @@ RSpec.describe PgObjects::Config do
       expect(subject.auto_hook_migrations).to be(true)
     end
 
+    it 'disables auto_detect_dependencies by default' do
+      expect(subject.auto_detect_dependencies).to be(false)
+    end
+
     it 'enables transactional by default' do
       expect(subject.transactional).to be(true)
     end
@@ -52,7 +56,12 @@ RSpec.describe PgObjects::Config do
         config.after_path = 'block_config/db/objects/after'
         config.extensions = %w[sql erb block_config]
         config.silent = true
+        config.auto_detect_dependencies = true
       end
+    end
+
+    it 'loads auto_detect_dependencies' do
+      expect(PgObjects.config.auto_detect_dependencies).to be(true)
     end
 
     it 'loads before path' do
@@ -259,6 +268,16 @@ RSpec.describe PgObjects::Config do
 
     it 'applies transactional: false, overriding a previously truthy value' do
       expect(PgObjects.config.transactional).to be(false)
+    end
+  end
+
+  describe 'custom configuration from YAML with auto_detect_dependencies: true' do
+    let(:config_path) { 'spec/fixtures/pg_objects_auto_detect_dependencies.yml' }
+
+    before { described_class.load_from_yaml(config_path) }
+
+    it 'applies auto_detect_dependencies: true' do
+      expect(PgObjects.config.auto_detect_dependencies).to be(true)
     end
   end
 

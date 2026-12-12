@@ -58,6 +58,31 @@ RSpec.describe PgObjects::DbObject do
     expect(db_object.create.dependencies).to eq([])
   end
 
+  it 'has the kind of the parsed object' do
+    expect(db_object.create.kind).to eq(:function)
+  end
+
+  it 'has no references when nothing is detected' do
+    expect(db_object.create.references).to eq([])
+  end
+
+  context 'with an injected parser' do
+    subject(:db_object) { described_class.new(file_path, parser:) }
+
+    let(:parser) { instance_double(PgObjects::Parser, fetch_references: [reference]) }
+    let(:reference) { PgObjects::ParsedObject::Reference.new(kind: :relation, name: 't') }
+
+    it 'returns the references fetched by the parser' do
+      expect(db_object.references).to eq([reference])
+    end
+
+    it 'memoizes the references' do
+      2.times { db_object.references }
+
+      expect(parser).to have_received(:fetch_references).once
+    end
+  end
+
   context 'when the source cannot be parsed into a known object' do
     let(:file_path) do
       create_file_with 'db_object', 'unparseable.sql', 'SELECT 1;'
@@ -70,6 +95,13 @@ RSpec.describe PgObjects::DbObject do
       expect(db_object.object_name).to be_nil
       expect(db_object.qualified_object_name).to be_nil
       expect(db_object.status).to eq(:pending)
+    end
+
+    it 'has no kind and no references', :aggregate_failures do
+      db_object.create
+
+      expect(db_object.kind).to be_nil
+      expect(db_object.references).to eq([])
     end
   end
 

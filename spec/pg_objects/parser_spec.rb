@@ -72,6 +72,56 @@ RSpec.describe PgObjects::Parser do
     it 'no longer swallows the NoMethodError' do
       expect { parser.fetch_object_name }.to raise_error(NoMethodError, 'undefined method')
     end
+
+    it 'does not swallow the NoMethodError when fetching the kind' do
+      expect { parser.fetch_object_kind }.to raise_error(NoMethodError, 'undefined method')
+    end
+
+    it 'does not swallow the NoMethodError when fetching references' do
+      expect { parser.fetch_references }.to raise_error(NoMethodError, 'undefined method')
+    end
+  end
+
+  context 'when fetching references and kind' do
+    subject(:parser) { described_class.new(parsed_object_factory: factory).load(table_source) }
+
+    let(:factory) { class_double(PgObjects::ParsedObjectFactory) }
+    let(:reference) { PgObjects::ParsedObject::Reference.new(kind: :function, name: 'f') }
+    let(:parsed_object) { instance_double(PgObjects::ParsedObject::Base, references: [reference], kind: :relation) }
+
+    before { allow(factory).to receive(:create_object).and_return(parsed_object) }
+
+    it 'fetches references from the parsed object' do
+      expect(parser.fetch_references).to eq([reference])
+    end
+
+    it 'fetches the kind from the parsed object' do
+      expect(parser.fetch_object_kind).to eq(:relation)
+    end
+  end
+
+  it 'fetches the kind of a supported object' do
+    expect(described_class.new.load(function_source).fetch_object_kind).to eq(:function)
+  end
+
+  it 'fetches no references by default for a supported object' do
+    expect(described_class.new.load(function_source).fetch_references).to eq([])
+  end
+
+  it 'fetches no references when there is no create query' do
+    expect(described_class.new.load(no_create_source).fetch_references).to eq([])
+  end
+
+  it 'fetches no references when the SQL cannot be parsed' do
+    expect(described_class.new.load('THIS IS NOT VALID SQL ;;;').fetch_references).to eq([])
+  end
+
+  it 'fetches nil kind when there is no create query' do
+    expect(described_class.new.load(no_create_source).fetch_object_kind).to be_nil
+  end
+
+  it 'fetches nil kind when the SQL cannot be parsed' do
+    expect(described_class.new.load('THIS IS NOT VALID SQL ;;;').fetch_object_kind).to be_nil
   end
 
   describe 'depends_on edge cases' do

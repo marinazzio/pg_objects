@@ -4,6 +4,8 @@
 # SEQUENCE object representation
 #
 class PgObjects::ParsedObject::Sequence < PgObjects::ParsedObject::Base
+  object_kind :relation
+
   def name
     extract_name { stmt.create_seq_stmt.sequence.relname }
   end

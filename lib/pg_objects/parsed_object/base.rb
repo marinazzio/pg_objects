@@ -4,12 +4,35 @@
 # Base class for parsed objects
 #
 class PgObjects::ParsedObject::Base
+  class << self
+    # Kind of reference that resolves to this object (see
+    # PgObjects::ParsedObject::Reference::KINDS), or nil when nothing can
+    # reference it. Declared by subclasses with +object_kind+.
+    attr_reader :kind
+
+    private
+
+    def object_kind(kind)
+      @kind = kind
+    end
+  end
+
   def initialize(stmt)
     @stmt = stmt
   end
 
   def name
     raise NotImplementedError
+  end
+
+  def kind
+    self.class.kind
+  end
+
+  # Objects this statement refers to, as PgObjects::ParsedObject::Reference
+  # values. None by default; subclasses that can detect references override it.
+  def references
+    []
   end
 
   # Schema-qualified name (+schema.name+) when a schema is present, otherwise

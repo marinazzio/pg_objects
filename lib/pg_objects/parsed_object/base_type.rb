@@ -5,6 +5,8 @@
 # a shell CREATE TYPE without attributes) — parsed as a define_stmt.
 #
 class PgObjects::ParsedObject::BaseType < PgObjects::ParsedObject::Base
+  object_kind :type
+
   def name
     extract_name { stmt.define_stmt.defnames.last.string.sval }
   end

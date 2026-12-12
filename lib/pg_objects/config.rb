@@ -14,7 +14,21 @@ module PgObjects
   #     config.extensions = ['sql', 'txt']
   #     # suppress non-error output to console
   #     config.silent = true
+  #     # order objects by references detected in their SQL as well as by
+  #     # --!depends_on directives
+  #     config.auto_detect_dependencies = true
   #   end
+  #
+  # or the equivalent +config/pg_objects.yml+:
+  #
+  #   directories:
+  #     before: db/alternate/before
+  #     after: /var/tmp/alternate/after
+  #   extensions:
+  #     - sql
+  #     - txt
+  #   silent: true
+  #   auto_detect_dependencies: true
   class << self
     def configure
       yield Config.config
@@ -56,6 +70,14 @@ module PgObjects
       'db:schema:load' => %i[after],
       'db:migrate:redo' => %i[before after]
     }
+
+    # Opt-in detection of dependencies from the objects' SQL. Detected
+    # references are resolved leniently: a reference that matches no loaded
+    # object (built-ins, migration-owned tables, objects of the other
+    # before/after set) is skipped, a self-reference is skipped, and a name
+    # matching several objects of the same kind (overloads) depends on all of
+    # them. Explicit --!depends_on directives stay strict either way.
+    setting :auto_detect_dependencies, default: false
 
     DEFAULT_YAML_PATH = 'config/pg_objects.yml'
 

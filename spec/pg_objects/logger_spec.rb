@@ -63,6 +63,12 @@ RSpec.describe PgObjects::Logger do
     expect(io.string).to start_with("== [ERROR] #{test_string} ")
   end
 
+  it 'tags debug messages' do
+    logger.debug(test_string)
+
+    expect(io.string).to start_with("== [DEBUG] #{test_string} ")
+  end
+
   context 'with activated silent mode' do
     let(:silent) { true }
 
@@ -80,6 +86,12 @@ RSpec.describe PgObjects::Logger do
 
     it 'suppresses warn' do
       logger.warn(test_string)
+
+      expect(io.string).to be_empty
+    end
+
+    it 'suppresses debug' do
+      logger.debug(test_string)
 
       expect(io.string).to be_empty
     end

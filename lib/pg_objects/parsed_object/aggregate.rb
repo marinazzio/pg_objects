@@ -4,6 +4,8 @@
 # AGGREGATE object representation
 #
 class PgObjects::ParsedObject::Aggregate < PgObjects::ParsedObject::Base
+  object_kind :function
+
   def name
     extract_name { stmt.define_stmt.defnames.last.string.sval }
   end

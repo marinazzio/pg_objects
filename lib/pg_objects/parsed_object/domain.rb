@@ -4,6 +4,8 @@
 # DOMAIN object representation (CREATE DOMAIN)
 #
 class PgObjects::ParsedObject::Domain < PgObjects::ParsedObject::Base
+  object_kind :type
+
   def name
     extract_name { stmt.create_domain_stmt.domainname.last.string.sval }
   end
