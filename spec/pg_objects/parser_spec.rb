@@ -103,7 +103,9 @@ RSpec.describe PgObjects::Parser do
     let(:factory) { class_double(PgObjects::ParsedObjectFactory) }
     let(:reference) { PgObjects::ParsedObject::Reference.new(kind: :function, name: 'f') }
     let(:parsed_object) do
-      instance_double(PgObjects::ParsedObject::Base, references: [reference], kind: :relation, name: 't', qualified_name: 't')
+      instance_double(
+        PgObjects::ParsedObject::Base, references: [reference], kind: :relation, name: 't', qualified_name: 't', shell_type?: false
+      )
     end
 
     before { allow(factory).to receive_messages(create_object: parsed_object, recognize: parsed_object) }
@@ -122,6 +124,17 @@ RSpec.describe PgObjects::Parser do
 
       expect(factory).to have_received(:recognize).once
     end
+  end
+
+  it 'fetches the definition of a shell type as a shell' do
+    expect(described_class.new.load('CREATE TYPE b;').fetch_definitions).to eq([build_definition(:type, 'b', shell: true)])
+  end
+
+  it 'fetches both the shell and the full definition of a type declared and defined in one file' do
+    source = "CREATE TYPE b;\nCREATE TYPE b (INPUT = b_in, OUTPUT = b_out);\n"
+
+    expect(described_class.new.load(source).fetch_definitions)
+      .to eq([build_definition(:type, 'b', shell: true), build_definition(:type, 'b')])
   end
 
   it 'fetches the kind of a supported object' do
