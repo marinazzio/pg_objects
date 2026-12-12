@@ -38,7 +38,7 @@ The following `CREATE` statements are recognized as manageable objects:
 
 `AGGREGATE`, `CONVERSION`, `DOMAIN`, `EVENT TRIGGER`, `EXTENSION`, `FUNCTION`,
 `INDEX`, `MATERIALIZED VIEW`, `OPERATOR`, `OPERATOR CLASS`, `POLICY`, `RULE`,
-`SEQUENCE`, `TABLE`, `TEXT SEARCH PARSER`, `TEXT SEARCH TEMPLATE`, `TRIGGER`,
+`SEQUENCE`, `TABLE` (including `CREATE TABLE ... AS`), `TEXT SEARCH PARSER`, `TEXT SEARCH TEMPLATE`, `TRIGGER`,
 `TYPE` (composite, enum, range, base, and shell forms), `VIEW`.
 
 Files containing any other statement raise
@@ -61,7 +61,9 @@ The string after the directive should be the name of the file that the dependenc
 ### Directive syntax
 
 - The directive must start the line — no leading whitespace.
-- Both `--!` (SQL comment) and `#!` prefixes are supported.
+- Both `--!` (SQL comment) and `#!` prefixes are supported. `#` does not start
+  a comment in SQL, though, so use `--!` in files that are scanned by
+  [automatic dependency detection](#automatic-dependency-detection).
 - List several dependencies on one line, separated by commas and/or whitespace,
   or use a separate directive line for each:
 
@@ -95,13 +97,14 @@ with no dependencies between them keep their usual (sorted path) order.
 
 | Object | Detected references |
 | --- | --- |
-| `VIEW`, `MATERIALIZED VIEW` | tables, views, functions and types used in the query (CTE names excluded) |
+| `VIEW`, `MATERIALIZED VIEW`, `CREATE TABLE ... AS` | tables, views, functions and types used in the query; an unqualified name that refers to a CTE visible at that point (PostgreSQL scoping) is not a table reference |
 | `INDEX` | the indexed table, functions and types in index expressions and the `WHERE` clause |
 | `TRIGGER` | the table, the `FROM` table of a constraint trigger, the `WHEN` condition, the `EXECUTE FUNCTION` function |
-| `TABLE` | column types, `REFERENCES` targets, functions in `DEFAULT` / `CHECK` / generated columns, `INHERITS`, `LIKE`, `PARTITION OF`, `OF type` |
-| `FUNCTION` | argument, default and return types (`RETURNS SETOF users` counts as `users`); the body of `LANGUAGE sql` functions (see below) |
+| `TABLE` | column types, `REFERENCES` targets, functions in `DEFAULT` / `CHECK` / generated columns and partition bounds and keys, `INHERITS`, `LIKE`, `PARTITION OF`, `OF type` |
+| `FUNCTION` | argument types (the table of a `%TYPE` argument), functions and types in argument defaults, the return type and `RETURNS TABLE` columns (`RETURNS SETOF users` counts as `users`); the body of a `LANGUAGE sql` function (see below) |
 | `DOMAIN` | the base type, `CHECK` and `DEFAULT` expressions |
-| `TYPE` | attribute types (composite), subtype and `subtype_diff` / `canonical` functions (range), I/O and other support functions, `ELEMENT` / `LIKE` types (base) |
+| `TYPE` | attribute types (composite), subtype and `subtype_diff` / `canonical` functions (range), I/O and other support functions, `ELEMENT` / `LIKE` types (base); nothing for an enum or shell type |
+| `SEQUENCE`, `EXTENSION` | nothing: `AS type` and `OWNED BY table.column` of a sequence add no dependency |
 | `AGGREGATE` | argument and state types, support functions, `SORTOP` |
 | `OPERATOR` | the implementing function, `RESTRICT` / `JOIN` functions, argument types |
 | `OPERATOR CLASS` | the indexed type, operators, support functions, `STORAGE` type |
@@ -119,8 +122,24 @@ GRANT SELECT ON orders TO reporting;
 ```
 
 depends on `users`. Statements that define no object (`ALTER TABLE`, `GRANT`,
-`INSERT`, `COMMENT`, ...) contribute every table, function and type they name.
+`INSERT`, `COMMENT ON`, ...) contribute the tables, functions and types they
+use: table names (`INSERT INTO`, `GRANT ... ON TABLE`, `REFERENCES`), function
+calls and type names in expressions and column definitions. They also
+contribute the object they target:
+
+- `GRANT` / `REVOKE` on a table, sequence, function, procedure, routine, type
+  or domain;
+- `ALTER FUNCTION`, `ALTER PROCEDURE`, `ALTER ROUTINE`, `ALTER AGGREGATE`,
+  `ALTER OPERATOR` (attribute changes, `OWNER TO`, `SET SCHEMA`; not
+  `RENAME TO`), and `OWNER TO` / `SET SCHEMA` of a table, view, materialized
+  view, sequence, type or domain;
+- `COMMENT ON` a function, aggregate, procedure, routine, operator, table,
+  view, materialized view, sequence, foreign table, type or domain; a comment
+  on a column, constraint, trigger, policy or rule refers to its table.
+
 Objects defined by any statement of a file can be referenced by other files.
+A file that is empty or holds only comments is still run, with nothing
+detected.
 
 #### How references are resolved
 
@@ -137,6 +156,16 @@ raises when its target is missing or ambiguous:
   self-referencing foreign key) are **skipped**.
 - A name matching several objects (function overloads in separate files)
   depends on **all** of them, since argument types are not compared.
+- A type named in the signature of a `LANGUAGE c` or `LANGUAGE internal`
+  function resolves only to a shell type (`CREATE TYPE b;`) when one is
+  loaded. A base type and its I/O functions, or a range type and its
+  `canonical` function, refer to each other; PostgreSQL breaks that cycle with
+  a shell type, and so does detection: the order becomes shell type, then the
+  functions, then the full type. A file counts as a shell type only if all its
+  definitions of that name are shells, so a file declaring `CREATE TYPE b;`
+  and then defining `b` fully provides the full type. Every other reference
+  to the type (a table column, a `::b` cast, an SQL function) still waits for
+  the full type.
 - Objects in the `before` and `after` sets are never loaded together, so a
   reference across the two sets is **skipped**.
 - A cycle made of detected dependencies raises
@@ -147,19 +176,24 @@ raises when its target is missing or ambiguous:
 
 The body of a SQL-language function (`LANGUAGE sql` with a `$$` body,
 `BEGIN ATOMIC ... END`, or `RETURN expr`) is parsed and its references
-count. The body of a PL/pgSQL function, or one in any other language, is
-**not** scanned: only its argument and return types are. PostgreSQL itself
-does not check a PL/pgSQL body when the function is created, and objects it
-uses are looked up only when it runs. Scanning it would add dependencies
-that PostgreSQL does not need, and two PL/pgSQL functions calling each other
-would give a false cycle. If a PL/pgSQL function must still come after some
+count. A string body is skipped when an argument has a polymorphic type
+(`anyelement`, `anyarray`, ...), because PostgreSQL then does not analyse it
+either; so is a string body that fails to parse. The body of a PL/pgSQL
+function, or one in any other language, is **not** scanned: only its
+signature is. PostgreSQL itself does not check a PL/pgSQL body when the
+function is created, and objects it uses are looked up only when it runs.
+Scanning it would add dependencies that PostgreSQL does not need, and two
+PL/pgSQL functions calling each other would give a false cycle. If a PL/pgSQL function must still come after some
 object, list it in `--!depends_on`.
 
 #### Directives
 
 Two directives adjust detection for a single file. They follow the same
-syntax as `depends_on` (start of line, `--!` or `#!`) and do nothing when
-`auto_detect_dependencies` is off:
+syntax as `depends_on` (start of line, one or more names separated by commas
+and/or whitespace) and do nothing when `auto_detect_dependencies` is off.
+Write them, and every other directive of a scanned file, with `--!`: a `#!`
+line is not valid SQL, so the whole file fails to parse and is left out of
+detection (see [Known limitations](#known-limitations)).
 
 ```sql
 --!ignore_dependency audit_log, legacy_fn
@@ -167,9 +201,13 @@ syntax as `depends_on` (start of line, `--!` or `#!`) and do nothing when
 ```
 
 - `ignore_dependency` drops the detected dependencies on the named objects.
-  Use the same name forms as `depends_on` (file name, file path, object name,
-  schema-qualified name) or the referenced name as written in the SQL.
-  Names that match nothing are ignored.
+  A name matches a candidate file by any of its names: the forms `depends_on`
+  accepts (file name, file path, object name, schema-qualified object name)
+  and the names of the object the reference resolved to in that file, which
+  may be defined by a later statement: its name, its schema-qualified name
+  and, when it is unqualified or in `public`, its `public.` form. Names carry
+  no kind: ignoring `foo` also drops a dependency on a table `foo`. Names
+  that match nothing are ignored.
 - `no_auto_dependencies` turns detection off for this file: it gets no
   detected dependencies (other files may still depend on it). Text after
   the directive is allowed as a note.
@@ -206,6 +244,28 @@ resolved to. References that resolved to nothing are not logged.
 - Two overloads of one function in separate files whose SQL bodies both call
   that name depend on each other and raise `CyclicDependencyError`; use
   `--!ignore_dependency` on one of them.
+- A file pg_query cannot parse as a whole (a `#!` directive line, a psql
+  meta-command such as `\connect`, a syntax error) is left out of detection
+  entirely: it gets no detected dependencies, and references from other files
+  to its objects resolve to nothing and are skipped. It is still run, ordered
+  only by `--!depends_on`, so list its dependencies there, and add it to the
+  `--!depends_on` of the files that use it.
+- `CREATE SEQUENCE` detects nothing: neither its `AS` type nor its
+  `OWNED BY` table becomes a dependency.
+- Sequences answer to type references as well as relation references, like
+  tables and views (whose row types are types), although a sequence has no
+  row type: a reference to a type also matches a sequence of the same name.
+- An unqualified built-in type name (`text`, `date`, `uuid`, `money`,
+  `point`, ...) matches a managed table, view or type of the same name:
+  PostgreSQL looks in `pg_catalog` first, which is not modelled. Only the
+  SQL-standard spellings (`int`, `varchar`, `timestamp`, `boolean`, ...) and
+  names qualified with `pg_catalog.` are known to be built-in.
+- An index that uses a custom operator class gets no dependency on it, and
+  operator classes cannot be the target of a detected reference.
+- Some statements create objects that other files cannot resolve to, because
+  they are not recorded as definitions: elements of `CREATE SCHEMA ...
+  CREATE TABLE ...`, the new name of `ALTER ... RENAME`, and the table of
+  `SELECT ... INTO`.
 
 ## Configuration
 

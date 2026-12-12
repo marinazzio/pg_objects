@@ -18,14 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     ([#437](https://github.com/marinazzio/pg_objects/issues/437))
   - references of views, materialized views, indexes and triggers
     ([#438](https://github.com/marinazzio/pg_objects/issues/438)), of domains,
-    types, table columns and function signatures
+    types, table columns and function signatures, with C and internal
+    function signatures resolving to a shell type when one is loaded so a
+    type and its I/O or canonical functions do not form a cycle
     ([#439](https://github.com/marinazzio/pg_objects/issues/439)), of
-    SQL-language function bodies, PL/pgSQL bodies are not scanned
+    SQL-language function bodies (string bodies skipped for polymorphic
+    arguments), PL/pgSQL bodies are not scanned
     ([#440](https://github.com/marinazzio/pg_objects/issues/440)), and of
     aggregates, operators, operator classes, policies, rules, event triggers,
     conversions and text search parsers/templates
     ([#441](https://github.com/marinazzio/pg_objects/issues/441))
-  - references collected from every statement of a file, not only the first
+  - references collected from every statement of a file, not only the first,
+    including the targets of `GRANT`, `ALTER FUNCTION` and `COMMENT ON`, and
+    `CREATE TABLE ... AS` recognized as a table
     ([#442](https://github.com/marinazzio/pg_objects/issues/442))
   - `--!ignore_dependency` and `--!no_auto_dependencies` directives to adjust
     detection per file ([#443](https://github.com/marinazzio/pg_objects/issues/443))
