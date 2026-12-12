@@ -29,6 +29,69 @@ RSpec.describe PgObjects::ParsedObject::ReferenceCollector do
     end
   end
 
+  context 'with a CTE reading the table it is named after' do
+    let(:sql) { 'WITH users AS (SELECT * FROM users WHERE active) SELECT * FROM users' }
+
+    it 'collects the table read inside the CTE' do
+      expect(described_class.collect(select_stmt)).to eq([build_reference(:relation, 'users')])
+    end
+  end
+
+  context 'with a CTE inside a subquery named like a table of the outer query' do
+    let(:sql) { 'SELECT * FROM users WHERE id IN (WITH users AS (SELECT 1 AS id) SELECT id FROM users)' }
+
+    it 'collects the outer table' do
+      expect(described_class.collect(select_stmt)).to eq([build_reference(:relation, 'users')])
+    end
+  end
+
+  context 'with sibling CTEs' do
+    let(:sql) { 'WITH a AS (SELECT * FROM b), b AS (SELECT * FROM a) SELECT * FROM a, b' }
+
+    it 'lets a CTE see only the CTEs before it' do
+      expect(described_class.collect(select_stmt)).to eq([build_reference(:relation, 'b')])
+    end
+  end
+
+  context 'with recursive CTEs' do
+    let(:sql) do
+      'WITH RECURSIVE a AS (SELECT * FROM b UNION ALL SELECT * FROM a), b AS (SELECT * FROM t1) SELECT * FROM a'
+    end
+
+    it 'lets every CTE see all CTEs of its clause, itself included' do
+      expect(described_class.collect(select_stmt)).to eq([build_reference(:relation, 't1')])
+    end
+  end
+
+  context 'with a nested WITH inside a CTE' do
+    let(:sql) { 'WITH a AS (WITH b AS (SELECT * FROM t1) SELECT * FROM b, a) SELECT * FROM a, b' }
+
+    it 'scopes the inner CTE to its own query and leaves the outer CTE unseen in its own body' do
+      expect(described_class.collect(select_stmt)).to eq(
+        [build_reference(:relation, 'b'), build_reference(:relation, 'a'), build_reference(:relation, 't1')]
+      )
+    end
+  end
+
+  context 'with an outer CTE read inside a subquery that has its own WITH' do
+    let(:sql) { 'WITH a AS (SELECT 1) SELECT * FROM (WITH b AS (SELECT * FROM a) SELECT * FROM a, b) AS s' }
+
+    it 'keeps the outer CTE visible in the subquery and in its CTEs' do
+      expect(described_class.collect(select_stmt)).to eq([])
+    end
+  end
+
+  context 'with a data-modifying CTE' do
+    let(:sql) { 'WITH moved AS (DELETE FROM moved RETURNING *) INSERT INTO archive SELECT * FROM moved' }
+    let(:insert_stmt) { parse_statement(sql).insert_stmt }
+
+    it 'collects the modified table and the target, not the CTE read by the main query' do
+      expect(described_class.collect(insert_stmt)).to eq(
+        [build_reference(:relation, 'archive'), build_reference(:relation, 'moved')]
+      )
+    end
+  end
+
   context 'with a function named like a CTE' do
     let(:sql) { 'WITH x AS (SELECT 1) SELECT x() FROM x' }
 
