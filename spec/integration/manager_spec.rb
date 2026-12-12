@@ -342,6 +342,24 @@ RSpec.describe 'Manager integration with real fixtures' do
     end
   end
 
+  context 'with two mutually calling polymorphic SQL-language functions' do
+    let(:sql_ping) { "CREATE FUNCTION ping(v anyelement) RETURNS anyelement AS $$ SELECT pong(v) $$ LANGUAGE sql;\n" }
+    let(:sql_pong) { "CREATE FUNCTION pong(v anyelement) RETURNS anyelement AS $$ SELECT ping(v) $$ LANGUAGE sql;\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', 'ping.sql', sql_ping)
+      create_file_with('integration', 'pong.sql', sql_pong)
+    end
+
+    it 'creates both in file order, as their string bodies are not checked against existing objects' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_ping, sql_pong])
+    end
+  end
+
   context 'with SQL-language function bodies calling other functions' do
     let(:sql_report) do
       "CREATE FUNCTION report() RETURNS bigint AS $$ SELECT total(3) + atomic_total() $$ LANGUAGE sql;\n"

@@ -141,6 +141,79 @@ RSpec.describe PgObjects::ParsedObject::Function do
     end
   end
 
+  context 'with a LANGUAGE sql string body and a polymorphic argument' do
+    let(:stmt) do
+      parse_statement('CREATE FUNCTION f(a app.my_t, b anyelement) RETURNS app.res_t AS $$ SELECT g(b) FROM users $$ LANGUAGE sql')
+    end
+
+    it 'ignores the body' do
+      expect(subject.references).to eq(
+        [build_reference(:type, 'app.my_t'), build_reference(:type, 'anyelement'), build_reference(:type, 'app.res_t')]
+      )
+    end
+  end
+
+  %w[
+    anyelement anyarray anynonarray anyenum anyrange anymultirange
+    anycompatible anycompatiblearray anycompatiblenonarray anycompatiblerange anycompatiblemultirange
+  ].each do |type|
+    context "with a LANGUAGE sql string body and a schema-qualified #{type} argument" do
+      let(:stmt) { parse_statement("CREATE FUNCTION f(b pg_catalog.#{type}) RETURNS int AS $$ SELECT g(b) $$ LANGUAGE sql") }
+
+      it 'ignores the body' do
+        expect(subject.references).to eq([])
+      end
+    end
+  end
+
+  %w[IN INOUT VARIADIC].each do |mode|
+    context "with a LANGUAGE sql string body and a polymorphic #{mode} argument" do
+      let(:stmt) { parse_statement("CREATE FUNCTION f(#{mode} b pg_catalog.anyarray) RETURNS int AS $$ SELECT g(b) $$ LANGUAGE sql") }
+
+      it 'ignores the body' do
+        expect(subject.references).to eq([])
+      end
+    end
+  end
+
+  context 'with a LANGUAGE sql string body and only a polymorphic OUT argument' do
+    let(:stmt) do
+      parse_statement('CREATE FUNCTION f(a int, OUT b anyelement) AS $$ SELECT g(a) $$ LANGUAGE sql')
+    end
+
+    it 'references the body' do
+      expect(subject.references).to eq([build_reference(:type, 'anyelement'), build_reference(:function, 'g')])
+    end
+  end
+
+  context 'with a LANGUAGE sql string body and only a polymorphic RETURNS TABLE column' do
+    let(:stmt) do
+      parse_statement('CREATE FUNCTION f(a int) RETURNS TABLE (b anyelement) AS $$ SELECT g(a) $$ LANGUAGE sql')
+    end
+
+    it 'references the body' do
+      expect(subject.references).to eq([build_reference(:type, 'anyelement'), build_reference(:function, 'g')])
+    end
+  end
+
+  context 'with a %TYPE argument whose column is named like a polymorphic type' do
+    let(:stmt) do
+      parse_statement('CREATE FUNCTION f(a t.anyelement%TYPE) RETURNS int AS $$ SELECT g(a) $$ LANGUAGE sql')
+    end
+
+    it 'references the body' do
+      expect(subject.references).to eq([build_reference(:relation, 't'), build_reference(:function, 'g')])
+    end
+  end
+
+  context 'with an SQL-standard body and a polymorphic argument' do
+    let(:stmt) { parse_statement('CREATE FUNCTION f(b anyelement) RETURNS anyelement RETURN g(b)') }
+
+    it 'references the body' do
+      expect(subject.references).to eq([build_reference(:type, 'anyelement'), build_reference(:function, 'g')])
+    end
+  end
+
   context 'with a PL/pgSQL body' do
     let(:stmt) do
       parse_statement(<<~SQL)
