@@ -190,6 +190,7 @@ RSpec/SpecFilePathSuffix:
 RSpec/DescribeClass:
   Exclude:
     - 'spec/integration/**/*'
+    - 'spec/pg/**/*'
 
 # Style #######################################################################
 

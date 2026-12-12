@@ -392,6 +392,31 @@ After checking out the repo, run `bin/setup` to install dependencies. Then, run 
 
 To install this gem onto your local machine, run `bundle exec rake install`. To release a new version, update the version number in `version.rb`, and then run `bundle exec rake release`, which will create a git tag for the version, push git commits and tags, and push the `.gem` file to [rubygems.org](https://rubygems.org).
 
+### Specs against a real PostgreSQL
+
+The specs in `spec/pg/` run object files through `PgObjects::Manager`
+against a real database, to check that PostgreSQL accepts the order the gem
+picks. They are skipped unless `PG_OBJECTS_DATABASE_URL` is set, so the
+regular `bundle exec rspec` needs no database. To run them, point the
+variable at a scratch database the user may create schemas in:
+
+```shell
+createdb pg_objects_test
+PG_OBJECTS_DATABASE_URL=postgresql://postgres@localhost:5432/pg_objects_test bundle exec rspec spec/pg
+```
+
+or, with Docker:
+
+```shell
+docker run --rm -d --name pg_objects_test -p 5432:5432 \
+  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=pg_objects_test postgres:17
+PG_OBJECTS_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/pg_objects_test bundle exec rspec spec/pg
+```
+
+Each example creates its objects in a fresh schema, which is dropped
+afterwards, so the database stays empty between runs. CI runs these specs
+against PostgreSQL 14 to 18.
+
 ### Performance Benchmarking
 
 You can measure the performance of query parsing including file I/O operations using the included benchmark tool:

@@ -11,6 +11,7 @@ require 'dry/configurable/test_interface'
 
 require 'support/db_object_helpers'
 require 'support/fixture_helpers'
+require 'support/pg_database_helpers'
 require 'support/source_helpers'
 
 RSpec.configure do |config|
@@ -34,6 +35,20 @@ RSpec.configure do |config|
 
   config.after(:suite) do
     clean_fixtures
+  end
+
+  # Specs under spec/pg talk to a real PostgreSQL database and run only when
+  # PG_OBJECTS_DATABASE_URL points at one. Each example gets its own schema.
+  config.define_derived_metadata(file_path: %r{/spec/pg/}) do |metadata|
+    metadata[:pg] = true
+  end
+  config.filter_run_excluding(:pg) unless PgDatabaseHelpers.enabled?
+  config.include PgDatabaseHelpers, :pg
+
+  config.before(:suite) { PgDatabaseHelpers.connect } if PgDatabaseHelpers.enabled?
+
+  config.around(:each, :pg) do |example|
+    within_scratch_schema { example.run }
   end
 end
 
