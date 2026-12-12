@@ -1,0 +1,153 @@
+# frozen_string_literal: true
+
+RSpec.describe PgObjects::ParsedObject::ReferenceCollector do
+  include DbObjectHelpers
+
+  let(:select_stmt) { parse_statement(sql).select_stmt }
+
+  context 'with relations and functions' do
+    let(:sql) { 'SELECT f(a), app.g(b) FROM t1 JOIN app.t2 ON true WHERE EXISTS (SELECT 1 FROM t3)' }
+
+    it 'collects them in order of appearance, schema-qualified where the SQL qualifies them' do
+      expect(described_class.collect(select_stmt)).to eq(
+        [
+          build_reference(:function, 'f'), build_reference(:function, 'app.g'),
+          build_reference(:relation, 't1'), build_reference(:relation, 'app.t2'),
+          build_reference(:relation, 't3')
+        ]
+      )
+    end
+  end
+
+  context 'with a CTE' do
+    let(:sql) { 'WITH x AS (SELECT * FROM t1) SELECT * FROM x JOIN app.x ON true' }
+
+    it 'collects relations inside the CTE but not the CTE name, keeping a qualified relation of the same name' do
+      expect(described_class.collect(select_stmt)).to eq(
+        [build_reference(:relation, 'app.x'), build_reference(:relation, 't1')]
+      )
+    end
+  end
+
+  context 'with a CTE reading the table it is named after' do
+    let(:sql) { 'WITH users AS (SELECT * FROM users WHERE active) SELECT * FROM users' }
+
+    it 'collects the table read inside the CTE' do
+      expect(described_class.collect(select_stmt)).to eq([build_reference(:relation, 'users')])
+    end
+  end
+
+  context 'with a CTE inside a subquery named like a table of the outer query' do
+    let(:sql) { 'SELECT * FROM users WHERE id IN (WITH users AS (SELECT 1 AS id) SELECT id FROM users)' }
+
+    it 'collects the outer table' do
+      expect(described_class.collect(select_stmt)).to eq([build_reference(:relation, 'users')])
+    end
+  end
+
+  context 'with sibling CTEs' do
+    let(:sql) { 'WITH a AS (SELECT * FROM b), b AS (SELECT * FROM a) SELECT * FROM a, b' }
+
+    it 'lets a CTE see only the CTEs before it' do
+      expect(described_class.collect(select_stmt)).to eq([build_reference(:relation, 'b')])
+    end
+  end
+
+  context 'with recursive CTEs' do
+    let(:sql) do
+      'WITH RECURSIVE a AS (SELECT * FROM b UNION ALL SELECT * FROM a), b AS (SELECT * FROM t1) SELECT * FROM a'
+    end
+
+    it 'lets every CTE see all CTEs of its clause, itself included' do
+      expect(described_class.collect(select_stmt)).to eq([build_reference(:relation, 't1')])
+    end
+  end
+
+  context 'with a nested WITH inside a CTE' do
+    let(:sql) { 'WITH a AS (WITH b AS (SELECT * FROM t1) SELECT * FROM b, a) SELECT * FROM a, b' }
+
+    it 'scopes the inner CTE to its own query and leaves the outer CTE unseen in its own body' do
+      expect(described_class.collect(select_stmt)).to eq(
+        [build_reference(:relation, 'b'), build_reference(:relation, 'a'), build_reference(:relation, 't1')]
+      )
+    end
+  end
+
+  context 'with an outer CTE read inside a subquery that has its own WITH' do
+    let(:sql) { 'WITH a AS (SELECT 1) SELECT * FROM (WITH b AS (SELECT * FROM a) SELECT * FROM a, b) AS s' }
+
+    it 'keeps the outer CTE visible in the subquery and in its CTEs' do
+      expect(described_class.collect(select_stmt)).to eq([])
+    end
+  end
+
+  context 'with a data-modifying CTE' do
+    let(:sql) { 'WITH moved AS (DELETE FROM moved RETURNING *) INSERT INTO archive SELECT * FROM moved' }
+    let(:insert_stmt) { parse_statement(sql).insert_stmt }
+
+    it 'collects the modified table and the target, not the CTE read by the main query' do
+      expect(described_class.collect(insert_stmt)).to eq(
+        [build_reference(:relation, 'archive'), build_reference(:relation, 'moved')]
+      )
+    end
+  end
+
+  context 'with a function named like a CTE' do
+    let(:sql) { 'WITH x AS (SELECT 1) SELECT x() FROM x' }
+
+    it 'keeps the function' do
+      expect(described_class.collect(select_stmt)).to eq([build_reference(:function, 'x')])
+    end
+  end
+
+  context 'with repeated references' do
+    let(:sql) { 'SELECT f(a), f(b) FROM t1, t1 AS t1_again' }
+
+    it 'collects each reference once' do
+      expect(described_class.collect(select_stmt)).to eq(
+        [build_reference(:function, 'f'), build_reference(:relation, 't1')]
+      )
+    end
+  end
+
+  context 'with a set-returning function in FROM' do
+    let(:sql) { 'SELECT * FROM app.srf(1)' }
+
+    it 'collects the function' do
+      expect(described_class.collect(select_stmt)).to eq([build_reference(:function, 'app.srf')])
+    end
+  end
+
+  context 'with no references' do
+    let(:sql) { 'SELECT 1, 2' }
+
+    it 'collects nothing' do
+      expect(described_class.collect(select_stmt)).to eq([])
+    end
+  end
+
+  it 'collects across several nodes and skips nil ones' do
+    first = parse_statement('SELECT * FROM t1').select_stmt
+    second = parse_statement('SELECT f()').select_stmt
+
+    expect(described_class.collect(first, nil, second)).to eq(
+      [build_reference(:relation, 't1'), build_reference(:function, 'f')]
+    )
+  end
+
+  it 'collects nothing without nodes' do
+    expect(described_class.collect).to eq([])
+  end
+
+  it 'builds a reference from a schema-qualified name list' do
+    funcname = parse_statement('SELECT app.f()').select_stmt.target_list[0].res_target.val.func_call.funcname
+
+    expect(described_class.name_list_reference(:function, funcname)).to eq(build_reference(:function, 'app.f'))
+  end
+
+  it 'builds a reference from an unqualified name list' do
+    funcname = parse_statement('SELECT f()').select_stmt.target_list[0].res_target.val.func_call.funcname
+
+    expect(described_class.name_list_reference(:function, funcname)).to eq(build_reference(:function, 'f'))
+  end
+end
