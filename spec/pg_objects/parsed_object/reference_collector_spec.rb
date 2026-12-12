@@ -120,6 +120,16 @@ RSpec.describe PgObjects::ParsedObject::ReferenceCollector do
     )
   end
 
+  it 'collects definition options whose value is an operator name list' do
+    definition = parse_statement(<<~SQL).define_stmt.definition
+      CREATE AGGREGATE a (int) (SFUNC = f, STYPE = int, SORTOP = OPERATOR(app.<))
+    SQL
+
+    expect(described_class.definition_references(definition, { 'sortop' => :operator })).to eq(
+      [build_reference(:operator, 'app.<')]
+    )
+  end
+
   it 'skips definition options whose value is missing or not a name' do
     definition = parse_statement("CREATE TYPE b (INPUT = 'b_in', INTERNALLENGTH = 16, PASSEDBYVALUE)").define_stmt.definition
     kinds = { 'input' => :function, 'internallength' => :type, 'passedbyvalue' => :type }

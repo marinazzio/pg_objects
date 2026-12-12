@@ -406,6 +406,76 @@ RSpec.describe 'Manager integration with real fixtures' do
     end
   end
 
+  context 'with an operator class on a custom operator' do
+    let(:sql_ops) do
+      "CREATE OPERATOR CLASS pair_ops DEFAULT FOR TYPE pair USING btree AS OPERATOR 1 <, FUNCTION 1 pair_cmp(pair, pair);\n"
+    end
+    let(:sql_lt) { "CREATE OPERATOR < (FUNCTION = pair_lt, LEFTARG = pair, RIGHTARG = pair);\n" }
+    let(:sql_lt_fn) { "CREATE FUNCTION pair_lt(a pair, b pair) RETURNS boolean LANGUAGE sql RETURN a.x < b.x;\n" }
+    let(:sql_cmp) { "CREATE FUNCTION pair_cmp(a pair, b pair) RETURNS int LANGUAGE sql RETURN a.x - b.x;\n" }
+    let(:sql_pair) { "CREATE TYPE pair AS (x int, y int);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_pair_ops.sql', sql_ops)
+      create_file_with('integration', '2_pair_lt.sql', sql_lt)
+      create_file_with('integration', '3_pair_lt_fn.sql', sql_lt_fn)
+      create_file_with('integration', '4_pair_cmp.sql', sql_cmp)
+      create_file_with('integration', '5_pair.sql', sql_pair)
+    end
+
+    it 'creates the type, the operator with its function and the support function before the class' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_pair, sql_lt_fn, sql_lt, sql_cmp, sql_ops])
+    end
+  end
+
+  context 'with two operators naming each other as commutators' do
+    let(:sql_left) { "CREATE OPERATOR <<< (FUNCTION = lt_fn, LEFTARG = int, RIGHTARG = int, COMMUTATOR = >>>);\n" }
+    let(:sql_right) { "CREATE OPERATOR >>> (FUNCTION = gt_fn, LEFTARG = int, RIGHTARG = int, COMMUTATOR = <<<);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', 'left.sql', sql_left)
+      create_file_with('integration', 'right.sql', sql_right)
+    end
+
+    it 'creates both in file order without a cycle' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_left, sql_right])
+    end
+  end
+
+  context 'with a policy using a function and a rule writing to another table' do
+    let(:sql_policy) { "CREATE POLICY own_rows ON accounts USING (owner = current_owner());\n" }
+    let(:sql_rule) do
+      "CREATE RULE log_delete AS ON DELETE TO accounts DO ALSO INSERT INTO deletions VALUES (OLD.id);\n"
+    end
+    let(:sql_owner_fn) { "CREATE FUNCTION current_owner() RETURNS text LANGUAGE sql RETURN current_user;\n" }
+    let(:sql_deletions) { "CREATE TABLE deletions (id integer);\n" }
+    let(:sql_accounts) { "CREATE TABLE accounts (id integer, owner text);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_own_rows.sql', sql_policy)
+      create_file_with('integration', '2_log_delete.sql', sql_rule)
+      create_file_with('integration', '3_current_owner.sql', sql_owner_fn)
+      create_file_with('integration', '4_deletions.sql', sql_deletions)
+      create_file_with('integration', '5_accounts.sql', sql_accounts)
+    end
+
+    it 'creates the tables and the function before the policy and the rule' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_accounts, sql_owner_fn, sql_policy, sql_deletions, sql_rule])
+    end
+  end
+
   context 'with mixed file extensions' do
     let(:extensions) { %w[sql txt] }
 

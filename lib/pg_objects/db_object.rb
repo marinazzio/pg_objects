@@ -9,7 +9,7 @@
 # [qualified_object_name] schema-qualified object name (+schema.name+) when a schema is
 #   present, otherwise same as object_name; nil if parsing failed
 # [kind] kind of reference that resolves to the object (+:relation+, +:function+,
-#   +:type+), nil when nothing can reference it or parsing failed
+#   +:type+, +:operator+), nil when nothing can reference it or parsing failed
 # [references] objects referenced by the SQL, detected for automatic dependencies
 class PgObjects::DbObject
   include Memery

@@ -37,20 +37,29 @@ class PgObjects::ParsedObject::ReferenceCollector
   end
 
   # References named by the options of a definition list (+CREATE TYPE b
-  # (INPUT = ...)+, +CREATE TYPE r AS RANGE (...)+), given as pg_query DefElem
-  # nodes. +kinds+ maps an option name to the kind of object it names; other
-  # options, and options whose value is missing or not a name (a string, a
-  # number), are skipped. Type options follow the TypeName rules above.
+  # (INPUT = ...)+, +CREATE AGGREGATE a (...) (SFUNC = ...)+), given as pg_query
+  # DefElem nodes. +kinds+ maps an option name to the kind of object it names;
+  # other options, and options whose value is missing or not a name (a string,
+  # a number), are skipped. Type options follow the TypeName rules above. An
+  # operator name (+SORTOP = <+) comes as a plain name list instead.
   def self.definition_references(definition, kinds)
     definition.flat_map do |item|
       option = item.def_elem
       kind = kinds[option.defname]
-      type_name = option.arg&.type_name
-      next [] unless kind && type_name
-
-      kind == :type ? collect(type_name) : [name_list_reference(kind, type_name.names)]
+      kind ? option_references(kind, option.arg) : []
     end
   end
+
+  def self.option_references(kind, arg)
+    if arg&.type_name
+      kind == :type ? collect(arg.type_name) : [name_list_reference(kind, arg.type_name.names)]
+    elsif arg&.list
+      [name_list_reference(kind, arg.list.items)]
+    else
+      []
+    end
+  end
+  private_class_method :option_references
 
   def initialize
     @references = []

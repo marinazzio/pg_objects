@@ -4,7 +4,7 @@ RSpec.describe PgObjects::ParsedObject::Reference do
   using RSpec::Parameterized::TableSyntax
 
   where(:kind) do
-    %i[relation function type]
+    %i[relation function type operator]
   end
 
   with_them do
