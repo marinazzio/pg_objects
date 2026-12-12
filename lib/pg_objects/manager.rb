@@ -91,6 +91,13 @@ class PgObjects::Manager
   # references and self-references are skipped, ambiguous ones yield every
   # candidate. Objects of the other before/after set are never loaded
   # together with +obj+, so references to them are unmatched as well.
+  #
+  # A reference that accepts a shell type resolves to the shell type
+  # candidates only, when there are any. A base type and its I/O functions
+  # (or a range type and its canonical function) refer to each other, and
+  # PostgreSQL breaks that cycle with a shell type: since it refuses to create
+  # such a function for a type that does not exist even as a shell, a loaded
+  # set that creates them always declares the shell type somewhere.
   def detected_dependencies(obj)
     return [] unless config.auto_detect_dependencies
 
@@ -99,8 +106,14 @@ class PgObjects::Manager
 
   def resolve_reference(reference, referrer)
     candidates = @references_index.fetch([reference.kind, reference.name], []) - [referrer]
+    candidates = prefer_shell_types(candidates) if reference.accepts_shell
     log_detected_edge(referrer, reference, candidates) unless candidates.empty?
     candidates
+  end
+
+  def prefer_shell_types(candidates)
+    shell_types = candidates.select(&:shell_type?)
+    shell_types.empty? ? candidates : shell_types
   end
 
   def log_detected_edge(referrer, reference, candidates)
@@ -133,8 +146,18 @@ class PgObjects::Manager
   # under a nil kind, which no reference carries, so they are never matched.
   def build_references_index
     @references_index = objects.each_with_object({}) do |obj, index|
-      reference_names(obj).each { |name| (index[[obj.kind, name]] ||= []) << obj }
+      reference_kinds(obj).product(reference_names(obj)).each { |key| (index[key] ||= []) << obj }
     end
+  end
+
+  # A table, view or materialized view also defines a composite type of the
+  # same name (its row type), so relations answer to type references too.
+  # Sequences share the +:relation+ kind and answer to type references as
+  # well, although they have no row type since PostgreSQL 10: a type and a
+  # sequence of the same name are rare, and the extra edge only orders the
+  # sequence earlier.
+  def reference_kinds(obj)
+    obj.kind == :relation ? %i[relation type] : [obj.kind]
   end
 
   def reference_names(obj)
