@@ -63,7 +63,7 @@ RSpec.describe PgObjects::ParsedObject::Base do
     PgObjects::ParsedObject::EventTrigger => nil,
     PgObjects::ParsedObject::Extension => nil,
     PgObjects::ParsedObject::Index => nil,
-    PgObjects::ParsedObject::Operator => nil,
+    PgObjects::ParsedObject::Operator => :operator,
     PgObjects::ParsedObject::OperatorClass => nil,
     PgObjects::ParsedObject::Policy => nil,
     PgObjects::ParsedObject::Rule => nil,
