@@ -5,7 +5,7 @@ RSpec.describe 'Manager integration with real fixtures' do
 
   let(:ar) { ActiveRecord::Base }
   let(:connection) { double('Connection') } # rubocop:disable RSpec/VerifiedDoubles
-  let(:logger) { instance_double(PgObjects::Logger, write: nil) }
+  let(:logger) { instance_double(PgObjects::Logger, write: nil, debug: nil) }
   let(:config) { PgObjects::Config.config }
   let(:integration_path) { File.join(fixtures_root_path, 'integration') }
   let(:executed) { [] }
@@ -194,6 +194,52 @@ RSpec.describe 'Manager integration with real fixtures' do
     it 'reports only the cycle members, not the entry path' do
       expect { manager.load_files(:before).create_objects }
         .to raise_error(PgObjects::CyclicDependencyError, 'a -> b -> a')
+    end
+  end
+
+  context 'with auto-detected dependencies of a view on a view' do
+    let(:sql_top) { "CREATE VIEW app.top_orders AS SELECT * FROM app.big_orders WHERE total > 1000;\n" }
+    let(:sql_big) { "CREATE VIEW app.big_orders AS SELECT * FROM app.orders WHERE total > 100;\n" }
+    let(:sql_orders) { "CREATE TABLE app.orders (id integer, total numeric);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      # Files load in reverse dependency order, so only the detected
+      # references can put the table and the inner view first.
+      create_file_with('integration', '1_top_orders.sql', sql_top)
+      create_file_with('integration', '2_big_orders.sql', sql_big)
+      create_file_with('integration', '3_orders.sql', sql_orders)
+    end
+
+    it 'creates the table, then the inner view, then the outer view' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_orders, sql_big, sql_top])
+    end
+  end
+
+  context 'with auto-detected dependencies of a trigger on its function' do
+    let(:sql_trigger) do
+      "CREATE TRIGGER audit_accounts AFTER UPDATE ON accounts FOR EACH ROW EXECUTE FUNCTION audit_fn();\n"
+    end
+    let(:sql_function) do
+      "CREATE FUNCTION audit_fn() RETURNS trigger AS $$ BEGIN RETURN NEW; END $$ LANGUAGE plpgsql;\n"
+    end
+    let(:sql_accounts) { "CREATE TABLE accounts (id integer, balance numeric);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_audit_accounts.sql', sql_trigger)
+      create_file_with('integration', '2_audit_fn.sql', sql_function)
+      create_file_with('integration', '3_accounts.sql', sql_accounts)
+    end
+
+    it 'creates the table and the trigger function before the trigger' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_accounts, sql_function, sql_trigger])
     end
   end
 

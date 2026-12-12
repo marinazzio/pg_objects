@@ -4,6 +4,7 @@ module PgObjects::ParsedObject # rubocop: disable Style/Documentation
 end
 
 require 'pg_objects/parsed_object/reference'
+require 'pg_objects/parsed_object/reference_collector'
 require 'pg_objects/parsed_object/base'
 require 'pg_objects/parsed_object/aggregate'
 require 'pg_objects/parsed_object/base_type'
