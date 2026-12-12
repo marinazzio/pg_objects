@@ -44,6 +44,7 @@ class PgObjects::Manager
 
   def create_objects
     build_objects_index
+    build_references_index if config.auto_detect_dependencies
     within_transaction { objects.each { |obj| create_object(obj) } }
   end
 
@@ -83,6 +84,29 @@ class PgObjects::Manager
 
   def create_dependencies(obj, stack)
     obj.dependencies.each { |dep_name| create_object(find_object(dep_name, obj), stack) }
+    detected_dependencies(obj).each { |dep| create_object(dep, stack) }
+  end
+
+  # Objects the SQL of +obj+ refers to, resolved leniently: unmatched
+  # references and self-references are skipped, ambiguous ones yield every
+  # candidate. Objects of the other before/after set are never loaded
+  # together with +obj+, so references to them are unmatched as well.
+  def detected_dependencies(obj)
+    return [] unless config.auto_detect_dependencies
+
+    obj.references.uniq.flat_map { |reference| resolve_reference(reference, obj) }
+  end
+
+  def resolve_reference(reference, referrer)
+    candidates = @references_index.fetch([reference.kind, reference.name], []) - [referrer]
+    log_detected_edge(referrer, reference, candidates) unless candidates.empty?
+    candidates
+  end
+
+  def log_detected_edge(referrer, reference, candidates)
+    files = candidates.map { |candidate| File.basename(candidate.full_name) }
+    files_note = files.size == 1 ? files[0] : "#{files.size} candidates: #{files.join(', ')}"
+    logger.debug("detected dependency #{referrer.name} -> #{reference.name} (#{files_note})")
   end
 
   # Resolution chain that closed the cycle: from the first occurrence of the
@@ -99,6 +123,23 @@ class PgObjects::Manager
         (index[key] ||= []) << obj
       end
     end
+  end
+
+  # Index for detected references, keyed by [kind, name] so same-named objects
+  # of different kinds (a table and a function +foo+) never collide. An object
+  # in a named schema is keyed by its qualified name only; an unqualified or
+  # +public+-qualified object answers to both +name+ and +public.name+. Other
+  # entries of the search_path are not considered. Objects without a kind land
+  # under a nil kind, which no reference carries, so they are never matched.
+  def build_references_index
+    @references_index = objects.each_with_object({}) do |obj, index|
+      reference_names(obj).each { |name| (index[[obj.kind, name]] ||= []) << obj }
+    end
+  end
+
+  def reference_names(obj)
+    public_names = [obj.object_name, "public.#{obj.object_name}"]
+    public_names.include?(obj.qualified_object_name) ? public_names : [obj.qualified_object_name]
   end
 
   def find_object(dep_name, referrer = nil)

@@ -2,8 +2,8 @@
 
 ##
 # Console output with severity levels. Writes to the injected +stream+
-# (default +$stdout+). With +config.silent+ enabled, +info+/+warn+ messages
-# are suppressed; +error+ messages are always written.
+# (default +$stdout+). With +config.silent+ enabled, +debug+/+info+/+warn+
+# messages are suppressed; +error+ messages are always written.
 class PgObjects::Logger
   include Import['config']
 
@@ -15,6 +15,10 @@ class PgObjects::Logger
   # Backward-compatible entry point; behaves like +info+.
   def write(str)
     log(str)
+  end
+
+  def debug(str)
+    log("[DEBUG] #{str}")
   end
 
   def info(str)

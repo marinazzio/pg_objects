@@ -45,9 +45,25 @@ class PgObjects::Parser
     nil
   end
 
+  # Kind of reference that resolves to the parsed object (+:relation+,
+  # +:function+, +:type+), or nil when it has none or parsing failed.
+  def fetch_object_kind
+    parsed_object.kind
+  rescue PgQuery::ParseError, PgObjects::UnknownObjectTypeError
+    nil
+  end
+
+  # References detected in the SQL (PgObjects::ParsedObject::Reference
+  # values); empty when parsing failed.
+  def fetch_references
+    parsed_object.references
+  rescue PgQuery::ParseError, PgObjects::UnknownObjectTypeError
+    []
+  end
+
   private
 
-  # Parse once per loaded source; both fetch_* methods reuse the result and
+  # Parse once per loaded source; all fetch_* methods reuse the result and
   # +load+ clears it, so a new source is always reparsed (no stale cache).
   def parsed
     @parsed ||= PgQuery.parse(@source)

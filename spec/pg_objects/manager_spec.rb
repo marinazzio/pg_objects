@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 RSpec.describe PgObjects::Manager do
+  include DbObjectHelpers
   include FixtureHelpers
 
   let(:connection) { double('Connection') } # rubocop: disable RSpec/VerifiedDoubles
@@ -318,6 +319,220 @@ RSpec.describe PgObjects::Manager do
 
         expect(ar.connection).to have_received(:execute).with('X').once
         expect(ar.connection).to have_received(:execute).with('Y').once
+      end
+    end
+  end
+
+  describe 'auto-detected dependencies' do
+    let(:executed) { [] }
+    let(:auto_detect) { true }
+
+    before do
+      allow(subject.config).to receive(:auto_detect_dependencies).and_return(auto_detect)
+      allow(subject.logger).to receive(:debug)
+      allow(connection).to receive(:execute) { |sql| executed << sql }
+    end
+
+    it 'creates a referenced object before the referrer' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')])
+      subject.objects.push(consumer, stub_db_object('f', kind: :function))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[F CONSUMER])
+    end
+
+    it 'skips a reference that matches no loaded object' do
+      subject.objects.push(stub_db_object('consumer', references: [build_reference(:relation, 'users')]))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER])
+    end
+
+    it 'skips a self-reference instead of reporting a cycle' do
+      subject.objects.push(stub_db_object('v', kind: :relation, references: [build_reference(:relation, 'v')]))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[V])
+    end
+
+    it 'depends on every candidate when a reference is ambiguous', :aggregate_failures do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')])
+      subject.objects.push(
+        consumer,
+        stub_db_object('f_int', kind: :function, object_name: 'f'),
+        stub_db_object('f_text', kind: :function, object_name: 'f')
+      )
+
+      subject.create_objects
+
+      expect(executed.first(2)).to contain_exactly('F_INT', 'F_TEXT')
+      expect(executed.last).to eq('CONSUMER')
+    end
+
+    it 'matches only objects of the referenced kind' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'foo')])
+      subject.objects.push(
+        consumer,
+        stub_db_object('foo_table', kind: :relation, object_name: 'foo'),
+        stub_db_object('foo_fn', kind: :function, object_name: 'foo')
+      )
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[FOO_FN CONSUMER FOO_TABLE])
+    end
+
+    it 'never matches objects without a kind' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')])
+      subject.objects.push(consumer, stub_db_object('f'))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER F])
+    end
+
+    it 'never matches objects whose name could not be parsed' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')])
+      unparsed = stub_db_object('f', kind: :function)
+      unparsed.object_name = nil
+      unparsed.qualified_object_name = nil
+      subject.objects.push(consumer, unparsed)
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER F])
+    end
+
+    it 'resolves a schema-qualified reference to the object in that schema' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'app.thing')])
+      subject.objects.push(
+        consumer,
+        stub_db_object('audit_thing', kind: :function, object_name: 'thing', schema: 'audit'),
+        stub_db_object('app_thing', kind: :function, object_name: 'thing', schema: 'app')
+      )
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[APP_THING CONSUMER AUDIT_THING])
+    end
+
+    it 'does not resolve an unqualified reference to an object in a non-public schema' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'thing')])
+      subject.objects.push(consumer, stub_db_object('app_thing', kind: :function, object_name: 'thing', schema: 'app'))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER APP_THING])
+    end
+
+    it 'resolves an unqualified reference to a public-qualified object' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'thing')])
+      subject.objects.push(consumer, stub_db_object('thing', kind: :function, schema: 'public'))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[THING CONSUMER])
+    end
+
+    it 'resolves a public-qualified reference to an unqualified object' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'public.thing')])
+      subject.objects.push(consumer, stub_db_object('thing', kind: :function))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[THING CONSUMER])
+    end
+
+    it 'skips a reference into the other event set' do
+      before_dir = File.join(fixtures_path, 'auto_detect', 'before')
+      after_dir = File.join(fixtures_path, 'auto_detect', 'after')
+      create_file_with(File.join('auto_detect', 'before'), 'f.sql', '')
+      create_file_with(File.join('auto_detect', 'after'), 'consumer.sql', '')
+      stubs = {
+        'f' => stub_db_object('f', kind: :function),
+        'consumer' => stub_db_object('consumer', references: [build_reference(:function, 'f')])
+      }
+      allow(subject.config).to receive_messages(before_path: before_dir, after_path: after_dir)
+      allow(db_object_factory).to receive(:create_instance) { |path| stubs.fetch(File.basename(path, '.*')) }
+
+      subject.load_files(:before).create_objects
+      subject.load_files(:after).create_objects
+
+      expect(executed).to eq(%w[F CONSUMER])
+    end
+
+    it 'reports a cycle formed by detected dependencies' do
+      subject.objects.push(
+        stub_db_object('a', kind: :function, references: [build_reference(:function, 'b')]),
+        stub_db_object('b', kind: :function, references: [build_reference(:function, 'a')])
+      )
+
+      expect { subject.create_objects }.to raise_error(PgObjects::CyclicDependencyError, 'a -> b -> a')
+    end
+
+    it 'keeps explicit depends_on strict' do
+      subject.objects.push(stub_db_object('consumer', dependencies: ['missing']))
+
+      expect { subject.create_objects }.to raise_error(PgObjects::DependencyNotExistError, /missing/)
+    end
+
+    it 'logs a detected edge with its single candidate file' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')])
+      subject.objects.push(consumer, stub_db_object('f', kind: :function))
+
+      subject.create_objects
+
+      expect(subject.logger).to have_received(:debug).with('detected dependency consumer -> f (f.sql)')
+    end
+
+    it 'logs a detected edge with every candidate file' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')])
+      subject.objects.push(
+        consumer,
+        stub_db_object('f_int', kind: :function, object_name: 'f'),
+        stub_db_object('f_text', kind: :function, object_name: 'f')
+      )
+
+      subject.create_objects
+
+      expect(subject.logger).to have_received(:debug)
+        .with('detected dependency consumer -> f (2 candidates: f_int.sql, f_text.sql)')
+    end
+
+    it 'logs a repeated reference once' do
+      reference = build_reference(:function, 'f')
+      subject.objects.push(stub_db_object('consumer', references: [reference, reference]), stub_db_object('f', kind: :function))
+
+      subject.create_objects
+
+      expect(subject.logger).to have_received(:debug).once
+    end
+
+    it 'does not log skipped references' do
+      subject.objects.push(
+        stub_db_object('v', kind: :relation, references: [build_reference(:relation, 'v'), build_reference(:relation, 'users')])
+      )
+
+      subject.create_objects
+
+      expect(subject.logger).not_to have_received(:debug)
+    end
+
+    context 'when auto_detect_dependencies is disabled' do
+      let(:auto_detect) { false }
+
+      it 'ignores references and keeps the load order', :aggregate_failures do
+        consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')])
+        allow(consumer).to receive(:references).and_call_original
+        subject.objects.push(consumer, stub_db_object('f', kind: :function))
+
+        subject.create_objects
+
+        expect(executed).to eq(%w[CONSUMER F])
+        expect(consumer).not_to have_received(:references)
       end
     end
   end

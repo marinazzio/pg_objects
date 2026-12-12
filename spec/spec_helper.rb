@@ -9,6 +9,7 @@ require 'rspec-parameterized'
 
 require 'dry/configurable/test_interface'
 
+require 'support/db_object_helpers'
 require 'support/fixture_helpers'
 require 'support/source_helpers'
 

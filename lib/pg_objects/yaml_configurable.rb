@@ -25,7 +25,8 @@ module YamlConfigurable
       extensions: config_hash['extensions'],
       silent: config_hash['silent'],
       transactional: config_hash['transactional'],
-      auto_hook_migrations: config_hash['auto_hook_migrations']
+      auto_hook_migrations: config_hash['auto_hook_migrations'],
+      auto_detect_dependencies: config_hash['auto_detect_dependencies']
     }
   end
 
