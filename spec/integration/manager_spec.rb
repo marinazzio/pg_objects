@@ -243,6 +243,153 @@ RSpec.describe 'Manager integration with real fixtures' do
     end
   end
 
+  context 'with two mutually calling PL/pgSQL functions' do
+    let(:auto_detect) { true }
+    let(:sql_ping) do
+      "CREATE FUNCTION ping(n int) RETURNS int AS $$ BEGIN RETURN pong(n - 1); END $$ LANGUAGE plpgsql;\n"
+    end
+    let(:sql_pong) do
+      "CREATE FUNCTION pong(n int) RETURNS int AS $$ BEGIN RETURN ping(n - 1); END $$ LANGUAGE plpgsql;\n"
+    end
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(auto_detect)
+
+      create_file_with('integration', 'ping.sql', sql_ping)
+      create_file_with('integration', 'pong.sql', sql_pong)
+    end
+
+    it 'creates both in file order without a cycle when detection is on' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_ping, sql_pong])
+    end
+
+    context 'when detection is off' do
+      let(:auto_detect) { false }
+
+      it 'creates both in file order' do
+        manager.load_files(:before).create_objects
+
+        expect(executed).to eq([sql_ping, sql_pong])
+      end
+    end
+  end
+
+  context 'with a PL/pgSQL trigger function reading a view in its body' do
+    let(:auto_detect) { true }
+    let(:sql_trigger) do
+      "CREATE TRIGGER audit_accounts AFTER UPDATE ON accounts FOR EACH ROW EXECUTE FUNCTION audit_fn();\n"
+    end
+    let(:sql_function) do
+      'CREATE FUNCTION audit_fn() RETURNS trigger AS $$ BEGIN PERFORM * FROM balances; RETURN NEW; END $$ ' \
+        "LANGUAGE plpgsql;\n"
+    end
+    let(:sql_view) { "CREATE VIEW balances AS SELECT id, balance FROM accounts;\n" }
+    let(:sql_accounts) { "CREATE TABLE accounts (id integer, balance numeric);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(auto_detect)
+
+      create_file_with('integration', '1_audit_accounts.sql', sql_trigger)
+      create_file_with('integration', '2_audit_fn.sql', sql_function)
+      create_file_with('integration', '3_balances.sql', sql_view)
+      create_file_with('integration', '4_accounts.sql', sql_accounts)
+    end
+
+    it 'creates the function before the trigger but not after the view when detection is on' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_accounts, sql_function, sql_trigger, sql_view])
+    end
+
+    context 'when detection is off' do
+      let(:auto_detect) { false }
+
+      it 'creates the objects in file order' do
+        manager.load_files(:before).create_objects
+
+        expect(executed).to eq([sql_trigger, sql_function, sql_view, sql_accounts])
+      end
+    end
+  end
+
+  context 'with two mutually calling SQL-language functions' do
+    let(:auto_detect) { true }
+    let(:sql_ping) { "CREATE FUNCTION ping(n int) RETURNS int AS $$ SELECT pong(n - 1) $$ LANGUAGE sql;\n" }
+    let(:sql_pong) { "CREATE FUNCTION pong(n int) RETURNS int LANGUAGE sql RETURN ping(n - 1);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(auto_detect)
+
+      create_file_with('integration', 'ping.sql', sql_ping)
+      create_file_with('integration', 'pong.sql', sql_pong)
+    end
+
+    it 'raises CyclicDependencyError when detection is on' do
+      expect { manager.load_files(:before).create_objects }
+        .to raise_error(PgObjects::CyclicDependencyError, 'ping -> pong -> ping')
+    end
+
+    context 'when detection is off' do
+      let(:auto_detect) { false }
+
+      it 'creates both in file order' do
+        manager.load_files(:before).create_objects
+
+        expect(executed).to eq([sql_ping, sql_pong])
+      end
+    end
+  end
+
+  context 'with two mutually calling polymorphic SQL-language functions' do
+    let(:sql_ping) { "CREATE FUNCTION ping(v anyelement) RETURNS anyelement AS $$ SELECT pong(v) $$ LANGUAGE sql;\n" }
+    let(:sql_pong) { "CREATE FUNCTION pong(v anyelement) RETURNS anyelement AS $$ SELECT ping(v) $$ LANGUAGE sql;\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', 'ping.sql', sql_ping)
+      create_file_with('integration', 'pong.sql', sql_pong)
+    end
+
+    it 'creates both in file order, as their string bodies are not checked against existing objects' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_ping, sql_pong])
+    end
+  end
+
+  context 'with SQL-language function bodies calling other functions' do
+    let(:sql_report) do
+      "CREATE FUNCTION report() RETURNS bigint AS $$ SELECT total(3) + atomic_total() $$ LANGUAGE sql;\n"
+    end
+    let(:sql_total) do
+      'CREATE FUNCTION total(n int) RETURNS bigint AS $$ SELECT CASE WHEN n > 0 THEN total(n - 1) ELSE 0 END $$ ' \
+        "LANGUAGE sql;\n"
+    end
+    let(:sql_atomic) do
+      "CREATE FUNCTION atomic_total() RETURNS bigint LANGUAGE sql BEGIN ATOMIC SELECT count(*) FROM ledger; END;\n"
+    end
+    let(:sql_ledger) { "CREATE TABLE ledger (id integer);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      # The recursive call of total resolves to total itself and is dropped.
+      create_file_with('integration', '1_report.sql', sql_report)
+      create_file_with('integration', '2_total.sql', sql_total)
+      create_file_with('integration', '3_atomic_total.sql', sql_atomic)
+      create_file_with('integration', '4_ledger.sql', sql_ledger)
+    end
+
+    it 'creates every function and relation of a body before the function' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_total, sql_ledger, sql_atomic, sql_report])
+    end
+  end
+
   context 'with auto-detected type dependencies (domain -> type -> table chain)' do
     let(:sql_report) do
       "CREATE FUNCTION app.open_orders() RETURNS SETOF app.orders AS $$ SELECT 1 $$ LANGUAGE sql;\n"
