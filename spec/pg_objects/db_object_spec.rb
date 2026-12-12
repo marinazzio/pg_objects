@@ -66,6 +66,10 @@ RSpec.describe PgObjects::DbObject do
     expect(db_object.create.references).to eq([])
   end
 
+  it 'is not a shell type when the source defines another object' do
+    expect(db_object.create).not_to be_shell_type
+  end
+
   context 'with an injected parser' do
     subject(:db_object) { described_class.new(file_path, parser:) }
 
@@ -80,6 +84,25 @@ RSpec.describe PgObjects::DbObject do
       2.times { db_object.references }
 
       expect(parser).to have_received(:fetch_references).once
+    end
+
+    it 'memoizes whether it is a shell type', :aggregate_failures do
+      allow(parser).to receive(:fetch_shell_type).and_return(true)
+
+      2.times { expect(db_object).to be_shell_type }
+
+      expect(parser).to have_received(:fetch_shell_type).once
+    end
+  end
+
+  context 'when the source declares a shell type' do
+    let(:file_path) do
+      create_file_with 'db_object', 'shell.sql', 'CREATE TYPE b;'
+      fixtures_list('db_object', 'sql').grep(/shell/).first
+    end
+
+    it 'is a shell type' do
+      expect(db_object.create).to be_shell_type
     end
   end
 

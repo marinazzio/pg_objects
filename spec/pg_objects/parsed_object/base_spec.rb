@@ -35,6 +35,10 @@ RSpec.describe PgObjects::ParsedObject::Base do
     expect(base.references).to eq([])
   end
 
+  it 'is not a shell type by default' do
+    expect(base.shell_type?).to be(false)
+  end
+
   it 'declares no kind' do
     expect(described_class.kind).to be_nil
   end

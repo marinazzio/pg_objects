@@ -277,6 +277,54 @@ RSpec.describe 'Manager integration with real fixtures' do
     end
   end
 
+  context 'with a base type, its I/O functions and its shell type in separate files' do
+    let(:sql_is_empty) { "CREATE FUNCTION b_is_empty(v b) RETURNS boolean AS $$ SELECT false $$ LANGUAGE sql;\n" }
+    let(:sql_things) { "CREATE TABLE things (v b);\n" }
+    let(:sql_type) { "CREATE TYPE b (INPUT = b_in, OUTPUT = b_out, INTERNALLENGTH = 16);\n" }
+    let(:sql_in) { "CREATE FUNCTION b_in(cstring) RETURNS b AS 'b_mod', 'b_in' LANGUAGE C STRICT;\n" }
+    let(:sql_out) { "CREATE FUNCTION b_out(b) RETURNS cstring AS 'b_mod', 'b_out' LANGUAGE C STRICT;\n" }
+    let(:sql_shell) { "CREATE TYPE b;\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      # The C I/O functions need only the shell type; the SQL function and the
+      # table need the full definition, which needs the I/O functions.
+      create_file_with('integration', '1_b_is_empty.sql', sql_is_empty)
+      create_file_with('integration', '2_things.sql', sql_things)
+      create_file_with('integration', '3_b.sql', sql_type)
+      create_file_with('integration', '4_b_in.sql', sql_in)
+      create_file_with('integration', '5_b_out.sql', sql_out)
+      create_file_with('integration', '6_b_shell.sql', sql_shell)
+    end
+
+    it 'creates the shell type, the I/O functions, the full type, then its users' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_shell, sql_in, sql_out, sql_type, sql_is_empty, sql_things])
+    end
+  end
+
+  context 'with a range type, its canonical function and its shell type in separate files' do
+    let(:sql_range) { "CREATE TYPE r AS RANGE (subtype = float8, canonical = r_canon);\n" }
+    let(:sql_canon) { "CREATE FUNCTION r_canon(r) RETURNS r AS 'r_mod', 'r_canon' LANGUAGE C STRICT IMMUTABLE;\n" }
+    let(:sql_shell) { "CREATE TYPE r;\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_r.sql', sql_range)
+      create_file_with('integration', '2_r_canon.sql', sql_canon)
+      create_file_with('integration', '3_r_shell.sql', sql_shell)
+    end
+
+    it 'creates the shell type, the canonical function, then the range type' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_shell, sql_canon, sql_range])
+    end
+  end
+
   context 'with mixed file extensions' do
     let(:extensions) { %w[sql txt] }
 

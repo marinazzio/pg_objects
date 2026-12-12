@@ -80,6 +80,10 @@ RSpec.describe PgObjects::Parser do
     it 'does not swallow the NoMethodError when fetching references' do
       expect { parser.fetch_references }.to raise_error(NoMethodError, 'undefined method')
     end
+
+    it 'does not swallow the NoMethodError when fetching whether it is a shell type' do
+      expect { parser.fetch_shell_type }.to raise_error(NoMethodError, 'undefined method')
+    end
   end
 
   context 'when fetching references and kind' do
@@ -87,7 +91,9 @@ RSpec.describe PgObjects::Parser do
 
     let(:factory) { class_double(PgObjects::ParsedObjectFactory) }
     let(:reference) { PgObjects::ParsedObject::Reference.new(kind: :function, name: 'f') }
-    let(:parsed_object) { instance_double(PgObjects::ParsedObject::Base, references: [reference], kind: :relation) }
+    let(:parsed_object) do
+      instance_double(PgObjects::ParsedObject::Base, references: [reference], kind: :relation, shell_type?: true)
+    end
 
     before { allow(factory).to receive(:create_object).and_return(parsed_object) }
 
@@ -98,6 +104,22 @@ RSpec.describe PgObjects::Parser do
     it 'fetches the kind from the parsed object' do
       expect(parser.fetch_object_kind).to eq(:relation)
     end
+
+    it 'fetches whether the parsed object is a shell type' do
+      expect(parser.fetch_shell_type).to be(true)
+    end
+  end
+
+  it 'fetches a shell type' do
+    expect(described_class.new.load('CREATE TYPE b;').fetch_shell_type).to be(true)
+  end
+
+  it 'fetches no shell type when there is no create query' do
+    expect(described_class.new.load(no_create_source).fetch_shell_type).to be(false)
+  end
+
+  it 'fetches no shell type when the SQL cannot be parsed' do
+    expect(described_class.new.load('THIS IS NOT VALID SQL ;;;').fetch_shell_type).to be(false)
   end
 
   it 'fetches the kind of a supported object' do

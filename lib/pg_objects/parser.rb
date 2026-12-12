@@ -61,6 +61,14 @@ class PgObjects::Parser
     []
   end
 
+  # Whether the parsed object is a shell type (+CREATE TYPE name;+); false
+  # when parsing failed.
+  def fetch_shell_type
+    parsed_object.shell_type?
+  rescue PgQuery::ParseError, PgObjects::UnknownObjectTypeError
+    false
+  end
+
   private
 
   # Parse once per loaded source; all fetch_* methods reuse the result and
