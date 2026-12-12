@@ -49,7 +49,7 @@ class PgObjects::ParsedObject::ReferenceCollector
       option = item.def_elem
       kind = kinds[option.defname]
       kind ? option_references(kind, option.arg) : []
-    end
+    end.uniq
   end
 
   def self.option_references(kind, arg)
