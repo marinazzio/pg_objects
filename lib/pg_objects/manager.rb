@@ -127,11 +127,22 @@ class PgObjects::Manager
 
   # An +ignore_dependency+ entry drops the edge when it names the candidate the
   # way +depends_on+ would (file name, path, object name, qualified object
-  # name) or equals the referenced name itself, which also covers objects
-  # defined by later statements of the candidate file. Entries matching
-  # nothing are skipped silently.
+  # name) or names a definition of the candidate the reference resolves to,
+  # which covers objects defined by later statements of the candidate file.
+  # Entries carry no kind, so they drop the edge whatever kind the referenced
+  # object is. Entries matching nothing are skipped silently.
   def ignored_edge?(referrer, reference, candidate)
-    referrer.ignored_dependencies.intersect?(object_keys(candidate) + [reference.name])
+    referrer.ignored_dependencies.intersect?(object_keys(candidate) + resolved_definition_names(reference, candidate))
+  end
+
+  # Every name a definition of +candidate+ that +reference+ resolves to goes
+  # by: its name and the names references resolve to it by (its qualified
+  # name, and both +name+ and +public.name+ for an unqualified or
+  # +public+-qualified object). Candidates come from indexes built from the
+  # same keys, so the reference key is always among them.
+  def resolved_definition_names(reference, candidate)
+    definitions = reference_keys(candidate).fetch([reference.kind, reference.name])
+    definitions.flat_map { |definition| [definition.name, *reference_names(definition)] }
   end
 
   def log_edge(label, referrer, reference, candidates)
