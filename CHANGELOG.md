@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in automatic dependency detection: with `auto_detect_dependencies`
+  enabled (initializer or YAML, default `false`), objects are also ordered by
+  the relations, functions, types and operators their SQL refers to
+  ([#262](https://github.com/marinazzio/pg_objects/issues/262)):
+  - lenient resolution (unmatched and self references skipped, overloads
+    depend on every candidate) and a debug log line per detected dependency
+    ([#437](https://github.com/marinazzio/pg_objects/issues/437))
+  - references of views, materialized views, indexes and triggers
+    ([#438](https://github.com/marinazzio/pg_objects/issues/438)), of domains,
+    types, table columns and function signatures
+    ([#439](https://github.com/marinazzio/pg_objects/issues/439)), of
+    SQL-language function bodies, PL/pgSQL bodies are not scanned
+    ([#440](https://github.com/marinazzio/pg_objects/issues/440)), and of
+    aggregates, operators, operator classes, policies, rules, event triggers,
+    conversions and text search parsers/templates
+    ([#441](https://github.com/marinazzio/pg_objects/issues/441))
+  - references collected from every statement of a file, not only the first
+    ([#442](https://github.com/marinazzio/pg_objects/issues/442))
+  - `--!ignore_dependency` and `--!no_auto_dependencies` directives to adjust
+    detection per file ([#443](https://github.com/marinazzio/pg_objects/issues/443))
+- `Logger#debug` severity level
+  ([#437](https://github.com/marinazzio/pg_objects/issues/437))
+- README section on automatic dependency detection
+  ([#444](https://github.com/marinazzio/pg_objects/issues/444))
+
 ## [1.5.0] - 2026-07-29
 
 ### Added
