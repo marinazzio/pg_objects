@@ -531,6 +531,75 @@ RSpec.describe 'Manager integration with real fixtures' do
     end
   end
 
+  context 'with a detected cycle broken by ignore_dependency' do
+    let(:sql_ping) { "CREATE FUNCTION ping(n int) RETURNS int AS $$ SELECT pong(n - 1) $$ LANGUAGE sql;\n" }
+    let(:sql_pong) { "--!ignore_dependency ping\nCREATE FUNCTION pong(n int) RETURNS int LANGUAGE sql RETURN ping(n - 1);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', 'ping.sql', sql_ping)
+      create_file_with('integration', 'pong.sql', sql_pong)
+    end
+
+    it 'keeps only the edge that is not ignored' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_pong, sql_ping])
+    end
+
+    it 'logs the ignored edge' do
+      manager.load_files(:before).create_objects
+
+      expect(logger).to have_received(:debug).with('ignored detected dependency pong -> ping (ping.sql)')
+    end
+  end
+
+  context 'with a view ignoring the detected dependency it also lists in depends_on' do
+    let(:sql_top) do
+      "--!ignore_dependency app.big_orders\n--!depends_on 2_big_orders\n" \
+        "CREATE VIEW app.top_orders AS SELECT * FROM app.big_orders;\n"
+    end
+    let(:sql_big) { "CREATE VIEW app.big_orders AS SELECT * FROM app.orders;\n" }
+    let(:sql_orders) { "CREATE TABLE app.orders (id integer, total numeric);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_top_orders.sql', sql_top)
+      create_file_with('integration', '2_big_orders.sql', sql_big)
+      create_file_with('integration', '3_orders.sql', sql_orders)
+    end
+
+    it 'still creates the explicit dependency first' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_orders, sql_big, sql_top])
+    end
+  end
+
+  context 'with a view that turns detection off but keeps an explicit dependency' do
+    let(:sql_top) do
+      "--!no_auto_dependencies\n--!depends_on 3_orders\nCREATE VIEW app.top_orders AS SELECT * FROM app.big_orders;\n"
+    end
+    let(:sql_big) { "CREATE VIEW app.big_orders AS SELECT * FROM app.orders;\n" }
+    let(:sql_orders) { "CREATE TABLE app.orders (id integer, total numeric);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_top_orders.sql', sql_top)
+      create_file_with('integration', '2_big_orders.sql', sql_big)
+      create_file_with('integration', '3_orders.sql', sql_orders)
+    end
+
+    it 'orders that view by depends_on only and the other files by detection' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_orders, sql_top, sql_big])
+    end
+  end
+
   context 'with a base type, its I/O functions and its shell type in separate files' do
     let(:sql_is_empty) { "CREATE FUNCTION b_is_empty(v b) RETURNS boolean AS $$ SELECT false $$ LANGUAGE sql;\n" }
     let(:sql_things) { "CREATE TABLE things (v b);\n" }

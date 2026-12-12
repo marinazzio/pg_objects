@@ -664,6 +664,159 @@ RSpec.describe PgObjects::Manager do
       expect(subject.logger).not_to have_received(:debug)
     end
 
+    it 'drops a detected edge to an object listed in ignore_dependency' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')], ignored_dependencies: ['f'])
+      subject.objects.push(consumer, stub_db_object('f', kind: :function))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER F])
+    end
+
+    it 'drops a detected edge to an object ignored by its full path' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')],
+                                            ignored_dependencies: ['/objects/f_file.sql'])
+      subject.objects.push(consumer, stub_db_object('f_file', kind: :function, object_name: 'f'))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER F_FILE])
+    end
+
+    it 'drops a detected edge to an object ignored by its file name' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')], ignored_dependencies: ['f_file'])
+      subject.objects.push(consumer, stub_db_object('f_file', kind: :function, object_name: 'f'))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER F_FILE])
+    end
+
+    it 'drops a detected edge to an object ignored by its schema-qualified name' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')],
+                                            ignored_dependencies: ['public.f'])
+      subject.objects.push(consumer, stub_db_object('f_file', kind: :function, object_name: 'f', schema: 'public'))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER F_FILE])
+    end
+
+    it 'drops a detected edge to an object ignored by its object name' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'app.f')], ignored_dependencies: ['f'])
+      subject.objects.push(consumer, stub_db_object('f_file', kind: :function, object_name: 'f', schema: 'app'))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER F_FILE])
+    end
+
+    it 'drops a detected edge ignored by the referenced name of an object defined later in a file' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')], ignored_dependencies: ['f'])
+      schema_file = stub_db_object('schema', kind: :relation, object_name: 't',
+                                             extra_definitions: [build_definition(:function, 'f')])
+      subject.objects.push(consumer, schema_file)
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER SCHEMA])
+    end
+
+    it 'keeps the candidates of an ambiguous reference that are not ignored' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')], ignored_dependencies: ['f_int'])
+      subject.objects.push(
+        consumer,
+        stub_db_object('f_int', kind: :function, object_name: 'f'),
+        stub_db_object('f_text', kind: :function, object_name: 'f')
+      )
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[F_TEXT CONSUMER F_INT])
+    end
+
+    it 'keeps detected edges to objects that are not ignored' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f'), build_reference(:function, 'g')],
+                                            ignored_dependencies: ['g'])
+      subject.objects.push(consumer, stub_db_object('g', kind: :function), stub_db_object('f', kind: :function))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[F CONSUMER G])
+    end
+
+    it 'skips ignore entries that match nothing' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')], ignored_dependencies: ['missing'])
+      subject.objects.push(consumer, stub_db_object('f', kind: :function))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[F CONSUMER])
+    end
+
+    it 'keeps an explicit depends_on on an ignored object' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')],
+                                            dependencies: ['f'], ignored_dependencies: ['f'])
+      subject.objects.push(consumer, stub_db_object('f', kind: :function))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[F CONSUMER])
+    end
+
+    it 'logs an ignored detected edge instead of a detected one', :aggregate_failures do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')], ignored_dependencies: ['f'])
+      subject.objects.push(consumer, stub_db_object('f', kind: :function))
+
+      subject.create_objects
+
+      expect(subject.logger).to have_received(:debug).with('ignored detected dependency consumer -> f (f.sql)').once
+      expect(subject.logger).to have_received(:debug).once
+    end
+
+    it 'logs the ignored and the kept candidates of an ambiguous reference', :aggregate_failures do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')], ignored_dependencies: ['f_int'])
+      subject.objects.push(
+        consumer,
+        stub_db_object('f_int', kind: :function, object_name: 'f'),
+        stub_db_object('f_text', kind: :function, object_name: 'f')
+      )
+
+      subject.create_objects
+
+      expect(subject.logger).to have_received(:debug).with('ignored detected dependency consumer -> f (f_int.sql)')
+      expect(subject.logger).to have_received(:debug).with('detected dependency consumer -> f (f_text.sql)')
+    end
+
+    it 'skips detection for an object with no_auto_dependencies', :aggregate_failures do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')], no_auto_dependencies: true)
+      allow(consumer).to receive(:references).and_call_original
+      subject.objects.push(consumer, stub_db_object('f', kind: :function))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER F])
+      expect(consumer).not_to have_received(:references)
+    end
+
+    it 'keeps explicit depends_on of an object with no_auto_dependencies' do
+      consumer = stub_db_object('consumer', dependencies: ['f'], no_auto_dependencies: true)
+      subject.objects.push(consumer, stub_db_object('f', kind: :function))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[F CONSUMER])
+    end
+
+    it 'still resolves references to an object with no_auto_dependencies' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')])
+      subject.objects.push(consumer, stub_db_object('f', kind: :function, no_auto_dependencies: true))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[F CONSUMER])
+    end
+
     context 'when auto_detect_dependencies is disabled' do
       let(:auto_detect) { false }
 
