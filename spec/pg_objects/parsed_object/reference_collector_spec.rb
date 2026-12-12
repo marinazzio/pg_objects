@@ -63,6 +63,70 @@ RSpec.describe PgObjects::ParsedObject::ReferenceCollector do
     end
   end
 
+  context 'with type casts' do
+    let(:sql) { 'SELECT x::my_t, y::app.money_t, z::my_t' }
+
+    it 'collects the cast types as type references, schema-qualified where the SQL qualifies them' do
+      expect(described_class.collect(select_stmt)).to eq(
+        [build_reference(:type, 'my_t'), build_reference(:type, 'app.money_t')]
+      )
+    end
+  end
+
+  context 'with an array type' do
+    let(:sql) { 'SELECT x::app.my_t[], y::my_t[][]' }
+
+    it 'collects the element type' do
+      expect(described_class.collect(select_stmt)).to eq(
+        [build_reference(:type, 'app.my_t'), build_reference(:type, 'my_t')]
+      )
+    end
+  end
+
+  context 'with a database-qualified type' do
+    let(:sql) { 'SELECT x::mydb.app.my_t' }
+
+    it 'collects the type with its schema' do
+      expect(described_class.collect(select_stmt)).to eq([build_reference(:type, 'app.my_t')])
+    end
+  end
+
+  context 'with types pg_query qualifies with pg_catalog' do
+    let(:sql) { 'SELECT CAST(x AS int), y::varchar(3)[], z::pg_catalog.text, v::mydb.pg_catalog.int4, w::text' }
+
+    it 'collects only the unqualified built-in name, which no managed object can match' do
+      expect(described_class.collect(select_stmt)).to eq([build_reference(:type, 'text')])
+    end
+  end
+
+  it 'collects a %TYPE type as a reference to its relation' do
+    parameters = parse_statement(<<~SQL).create_function_stmt.parameters
+      CREATE FUNCTION f(a users.id%TYPE, b app.accounts.balance%TYPE) RETURNS int AS 'SELECT 1' LANGUAGE sql
+    SQL
+
+    expect(described_class.collect(parameters)).to eq(
+      [build_reference(:relation, 'users'), build_reference(:relation, 'app.accounts')]
+    )
+  end
+
+  it 'collects the options of a definition list named in the kinds map' do
+    definition = parse_statement(<<~SQL).define_stmt.definition
+      CREATE TYPE b (INPUT = app.b_in, OUTPUT = b_out, ELEMENT = my_t[], LIKE = pg_catalog.int4, ALIGNMENT = int4)
+    SQL
+    kinds = { 'input' => :function, 'output' => :function, 'element' => :type, 'like' => :type }
+
+    expect(described_class.definition_references(definition, kinds)).to eq(
+      [build_reference(:function, 'app.b_in'), build_reference(:function, 'b_out'), build_reference(:type, 'my_t')]
+    )
+  end
+
+  it 'skips definition options whose value is missing or not a name' do
+    definition = parse_statement("CREATE TYPE b (INPUT = 'b_in', INTERNALLENGTH = 16, PASSEDBYVALUE)").define_stmt.definition
+    kinds = { 'input' => :function, 'internallength' => :type, 'passedbyvalue' => :type }
+
+    expect(described_class.definition_references(definition, kinds)).to eq([])
+  end
+
   it 'collects across several nodes and skips nil ones' do
     first = parse_statement('SELECT * FROM t1').select_stmt
     second = parse_statement('SELECT f()').select_stmt

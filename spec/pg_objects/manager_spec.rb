@@ -385,6 +385,33 @@ RSpec.describe PgObjects::Manager do
       expect(executed).to eq(%w[FOO_FN CONSUMER FOO_TABLE])
     end
 
+    it 'resolves a relation reference to a relation' do
+      consumer = stub_db_object('consumer', references: [build_reference(:relation, 'users')])
+      subject.objects.push(consumer, stub_db_object('users', kind: :relation))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[USERS CONSUMER])
+    end
+
+    it 'resolves a type reference to a relation, whose row type shares its name' do
+      consumer = stub_db_object('consumer', references: [build_reference(:type, 'users')])
+      subject.objects.push(consumer, stub_db_object('users', kind: :relation))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[USERS CONSUMER])
+    end
+
+    it 'does not resolve a relation reference to a type' do
+      consumer = stub_db_object('consumer', references: [build_reference(:relation, 'status')])
+      subject.objects.push(consumer, stub_db_object('status', kind: :type))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER STATUS])
+    end
+
     it 'never matches objects without a kind' do
       consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')])
       subject.objects.push(consumer, stub_db_object('f'))

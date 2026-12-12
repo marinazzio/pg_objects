@@ -6,6 +6,13 @@
 #
 # - every RangeVar is a +:relation+ reference
 # - every FuncCall is a +:function+ reference
+# - every TypeName (column, cast, argument type, ...) is a +:type+ reference
+#   to its element type, so +my_type[]+ refers to +my_type+; a +%TYPE+ type
+#   (+tbl.col%TYPE+) is a +:relation+ reference to its table instead
+#
+# Types qualified with +pg_catalog+ are skipped: pg_query qualifies the
+# SQL-standard spellings of built-in types (+int+, +varchar+, ...) that way, and
+# no managed object lives in +pg_catalog+.
 #
 # Names keep the schema the SQL gives them. Unqualified relations named like
 # a CTE of the walked subtree are dropped: they read the CTE, not a relation.
@@ -27,6 +34,22 @@ class PgObjects::ParsedObject::ReferenceCollector
   def self.name_list_reference(kind, list)
     names = list.map { |item| item.string.sval }
     PgObjects::ParsedObject::Reference.build(kind, names[-1], schema: names[-2])
+  end
+
+  # References named by the options of a definition list (+CREATE TYPE b
+  # (INPUT = ...)+, +CREATE TYPE r AS RANGE (...)+), given as pg_query DefElem
+  # nodes. +kinds+ maps an option name to the kind of object it names; other
+  # options, and options whose value is missing or not a name (a string, a
+  # number), are skipped. Type options follow the TypeName rules above.
+  def self.definition_references(definition, kinds)
+    definition.flat_map do |item|
+      option = item.def_elem
+      kind = kinds[option.defname]
+      type_name = option.arg&.type_name
+      next [] unless kind && type_name
+
+      kind == :type ? collect(type_name) : [name_list_reference(kind, type_name.names)]
+    end
   end
 
   def initialize
@@ -52,8 +75,19 @@ class PgObjects::ParsedObject::ReferenceCollector
       @references << PgObjects::ParsedObject::Reference.build(:relation, node.relname, schema: node.schemaname)
     when PgQuery::FuncCall
       @references << self.class.name_list_reference(:function, node.funcname)
+    when PgQuery::TypeName
+      visit_type_name(node)
     when PgQuery::CommonTableExpr
       @cte_names << node.ctename
+    end
+  end
+
+  def visit_type_name(type_name)
+    names = type_name.names.map { |item| item.string.sval }
+    if type_name.pct_type
+      @references << PgObjects::ParsedObject::Reference.build(:relation, names[-2], schema: names[-3])
+    elsif names[-2] != 'pg_catalog'
+      @references << PgObjects::ParsedObject::Reference.build(:type, names[-1], schema: names[-2])
     end
   end
 

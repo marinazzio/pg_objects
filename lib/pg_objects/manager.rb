@@ -133,8 +133,14 @@ class PgObjects::Manager
   # under a nil kind, which no reference carries, so they are never matched.
   def build_references_index
     @references_index = objects.each_with_object({}) do |obj, index|
-      reference_names(obj).each { |name| (index[[obj.kind, name]] ||= []) << obj }
+      reference_kinds(obj).product(reference_names(obj)).each { |key| (index[key] ||= []) << obj }
     end
+  end
+
+  # A table, view or materialized view also defines a composite type of the
+  # same name (its row type), so relations answer to type references too.
+  def reference_kinds(obj)
+    obj.kind == :relation ? %i[relation type] : [obj.kind]
   end
 
   def reference_names(obj)

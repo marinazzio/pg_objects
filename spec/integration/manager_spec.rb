@@ -243,6 +243,40 @@ RSpec.describe 'Manager integration with real fixtures' do
     end
   end
 
+  context 'with auto-detected type dependencies (domain -> type -> table chain)' do
+    let(:sql_report) do
+      "CREATE FUNCTION app.open_orders() RETURNS SETOF app.orders AS $$ SELECT 1 $$ LANGUAGE sql;\n"
+    end
+    let(:sql_orders) do
+      "CREATE TABLE app.orders (id integer, price app.price, tags text[], created_at timestamptz);\n"
+    end
+    let(:sql_price) { "CREATE DOMAIN app.price AS app.money_amount CHECK (app.is_positive(VALUE));\n" }
+    let(:sql_money) { "CREATE TYPE app.money_amount AS (amount numeric, currency app.currency);\n" }
+    let(:sql_currency) { "CREATE TYPE app.currency AS ENUM ('EUR', 'USD');\n" }
+    let(:sql_positive) do
+      "CREATE FUNCTION app.is_positive(v app.money_amount) RETURNS boolean AS $$ SELECT true $$ LANGUAGE sql;\n"
+    end
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      # Files load in reverse dependency order, so only the detected type
+      # references can order them; built-in types resolve to nothing.
+      create_file_with('integration', '1_open_orders.sql', sql_report)
+      create_file_with('integration', '2_orders.sql', sql_orders)
+      create_file_with('integration', '3_price.sql', sql_price)
+      create_file_with('integration', '4_is_positive.sql', sql_positive)
+      create_file_with('integration', '5_money_amount.sql', sql_money)
+      create_file_with('integration', '6_currency.sql', sql_currency)
+    end
+
+    it 'creates every type before the objects using it' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_currency, sql_money, sql_positive, sql_price, sql_orders, sql_report])
+    end
+  end
+
   context 'with mixed file extensions' do
     let(:extensions) { %w[sql txt] }
 
