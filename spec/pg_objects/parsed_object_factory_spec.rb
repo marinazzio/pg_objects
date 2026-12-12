@@ -27,6 +27,7 @@ RSpec.describe PgObjects::ParsedObjectFactory do
       rule_source                 | PgObjects::ParsedObject::Rule
       sequence_source             | PgObjects::ParsedObject::Sequence
       table_source                | PgObjects::ParsedObject::Table
+      table_as_source             | PgObjects::ParsedObject::TableAs
       text_search_parser_source   | PgObjects::ParsedObject::TextSearchParser
       text_search_template_source | PgObjects::ParsedObject::TextSearchTemplate
       trigger_source              | PgObjects::ParsedObject::Trigger
@@ -53,6 +54,47 @@ RSpec.describe PgObjects::ParsedObjectFactory do
         expect { subject }.to raise_error(PgObjects::UnknownObjectTypeError, "unknown object type: #{stmt_type}")
       end
     end
+  end
+
+  it 'detects the object from the first statement of a multi-statement source' do
+    source = "#{table_source('t')};\n#{function_source('f')}"
+
+    expect(described_class.create_object(PgQuery.parse(source)).name).to eq('t')
+  end
+
+  it 'recognizes a single statement node as its parsed object', :aggregate_failures do
+    recognized = described_class.recognize(parse_statement(view_source('v')))
+
+    expect(recognized).to be_an_instance_of(PgObjects::ParsedObject::View)
+    expect(recognized.name).to eq('v')
+  end
+
+  it 'recognizes a define statement node by its kind' do
+    expect(described_class.recognize(parse_statement(aggregate_source)))
+      .to be_an_instance_of(PgObjects::ParsedObject::Aggregate)
+  end
+
+  it 'recognizes a materialized view node' do
+    expect(described_class.recognize(parse_statement(materialized_view_source)))
+      .to be_an_instance_of(PgObjects::ParsedObject::MaterializedView)
+  end
+
+  it 'recognizes nothing in a statement node that defines no known object' do
+    expect(described_class.recognize(parse_statement('ALTER TABLE t ADD COLUMN c int;'))).to be_nil
+  end
+
+  it 'recognizes nothing in a define statement node of an unsupported kind' do
+    expect(described_class.recognize(parse_statement("CREATE COLLATION german (locale = 'de_DE');"))).to be_nil
+  end
+
+  it 'recognizes a CREATE TABLE AS node as a table' do
+    expect(described_class.recognize(parse_statement(table_as_source)))
+      .to be_an_instance_of(PgObjects::ParsedObject::TableAs)
+  end
+
+  it 'raises UnknownObjectTypeError for a parsed query without statements' do
+    expect { described_class.create_object(PgQuery.parse("-- only a comment\n")) }
+      .to raise_error(PgObjects::UnknownObjectTypeError, 'no statement defines an object')
   end
 
   context 'with thread safety' do

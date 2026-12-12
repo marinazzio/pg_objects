@@ -24,6 +24,7 @@ class PgObjects::Parser
     @source = source
     @parsed = nil
     @parsed_object = nil
+    @statement_objects = nil
     self
   end
 
@@ -53,20 +54,28 @@ class PgObjects::Parser
     nil
   end
 
-  # References detected in the SQL (PgObjects::ParsedObject::Reference
-  # values); empty when parsing failed.
+  # References detected in every statement of the SQL
+  # (PgObjects::ParsedObject::Reference values), each once; empty when parsing
+  # failed. A statement that defines a known object contributes the references
+  # of that object. Any other statement (+ALTER TABLE+, +GRANT+, +COMMENT ON+,
+  # +INSERT+, ...) contributes every relation, function and type named in it
+  # the ways PgObjects::ParsedObject::ReferenceCollector recognizes, including
+  # the object a +GRANT+, +ALTER FUNCTION+ or +COMMENT ON+ targets.
   def fetch_references
-    parsed_object.references
-  rescue PgQuery::ParseError, PgObjects::UnknownObjectTypeError
+    statement_objects.flat_map do |stmt, object|
+      object ? object.references : PgObjects::ParsedObject::ReferenceCollector.collect(stmt)
+    end.uniq
+  rescue PgQuery::ParseError
     []
   end
 
-  # Whether the parsed object is a shell type (+CREATE TYPE name;+); false
+  # Objects defined by the statements of the SQL that define a known object
+  # (PgObjects::ParsedObject::Definition values), in statement order; empty
   # when parsing failed.
-  def fetch_shell_type
-    parsed_object.shell_type?
-  rescue PgQuery::ParseError, PgObjects::UnknownObjectTypeError
-    false
+  def fetch_definitions
+    statement_objects.filter_map { |_stmt, object| PgObjects::ParsedObject::Definition.of(object) if object }
+  rescue PgQuery::ParseError
+    []
   end
 
   private
@@ -79,6 +88,14 @@ class PgObjects::Parser
 
   def parsed_object
     @parsed_object ||= parsed_object_factory.create_object(parsed)
+  end
+
+  # Every statement node paired with its parsed object, nil for a statement
+  # that defines no known object.
+  def statement_objects
+    @statement_objects ||= parsed.tree.stmts.map do |raw_stmt|
+      [raw_stmt.stmt, parsed_object_factory.recognize(raw_stmt.stmt)]
+    end
   end
 
   def fetch_dependencies

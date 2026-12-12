@@ -4,6 +4,7 @@ module PgObjects::ParsedObject # rubocop: disable Style/Documentation
 end
 
 require 'pg_objects/parsed_object/reference'
+require 'pg_objects/parsed_object/definition'
 require 'pg_objects/parsed_object/reference_collector'
 require 'pg_objects/parsed_object/base'
 require 'pg_objects/parsed_object/aggregate'
@@ -23,6 +24,7 @@ require 'pg_objects/parsed_object/range_type'
 require 'pg_objects/parsed_object/rule'
 require 'pg_objects/parsed_object/sequence'
 require 'pg_objects/parsed_object/table'
+require 'pg_objects/parsed_object/table_as'
 require 'pg_objects/parsed_object/text_search_parser'
 require 'pg_objects/parsed_object/text_search_template'
 require 'pg_objects/parsed_object/trigger'

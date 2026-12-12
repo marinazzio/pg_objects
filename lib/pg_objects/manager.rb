@@ -97,7 +97,8 @@ class PgObjects::Manager
   # (or a range type and its canonical function) refer to each other, and
   # PostgreSQL breaks that cycle with a shell type: since it refuses to create
   # such a function for a type that does not exist even as a shell, a loaded
-  # set that creates them always declares the shell type somewhere.
+  # set that creates them always declares the shell type somewhere. A file
+  # declaring the shell type itself satisfies such references on its own.
   def detected_dependencies(obj)
     return [] unless config.auto_detect_dependencies
 
@@ -105,15 +106,19 @@ class PgObjects::Manager
   end
 
   def resolve_reference(reference, referrer)
-    candidates = @references_index.fetch([reference.kind, reference.name], []) - [referrer]
-    candidates = prefer_shell_types(candidates) if reference.accepts_shell
+    candidates = reference_candidates(reference) - [referrer]
     log_detected_edge(referrer, reference, candidates) unless candidates.empty?
     candidates
   end
 
-  def prefer_shell_types(candidates)
-    shell_types = candidates.select(&:shell_type?)
-    shell_types.empty? ? candidates : shell_types
+  # Candidates are narrowed to shell types before the referrer is skipped, so
+  # a file that declares the shell type itself needs no other file for it.
+  def reference_candidates(reference)
+    key = [reference.kind, reference.name]
+    candidates = @references_index.fetch(key, [])
+    return candidates unless reference.accepts_shell
+
+    @shell_types_index.fetch(key, []).then { |shell_types| shell_types.empty? ? candidates : shell_types }
   end
 
   def log_detected_edge(referrer, reference, candidates)
@@ -139,14 +144,37 @@ class PgObjects::Manager
   end
 
   # Index for detected references, keyed by [kind, name] so same-named objects
-  # of different kinds (a table and a function +foo+) never collide. An object
-  # in a named schema is keyed by its qualified name only; an unqualified or
-  # +public+-qualified object answers to both +name+ and +public.name+. Other
-  # entries of the search_path are not considered. Objects without a kind land
-  # under a nil kind, which no reference carries, so they are never matched.
+  # of different kinds (a table and a function +foo+) never collide. A file is
+  # indexed under every object its statements define, so a reference to an
+  # object defined by a later statement of a file resolves to that file, and a
+  # file referring to its own objects resolves to itself and is skipped. An
+  # object in a named schema is keyed by its qualified name only; an
+  # unqualified or +public+-qualified object answers to both +name+ and
+  # +public.name+. Other entries of the search_path are not considered.
+  # Objects without a kind land under a nil kind, which no reference carries,
+  # so they are never matched.
+  #
+  # A file is also a shell type candidate for a key when every definition of
+  # that key in the file is a shell type: a file that declares a shell type
+  # and then defines the type fully provides the full type, not only a shell.
   def build_references_index
-    @references_index = objects.each_with_object({}) do |obj, index|
-      reference_kinds(obj).product(reference_names(obj)).each { |key| (index[key] ||= []) << obj }
+    @references_index = {}
+    @shell_types_index = {}
+    objects.each { |obj| index_references(obj) }
+  end
+
+  def index_references(obj)
+    reference_keys(obj).each do |key, definitions|
+      (@references_index[key] ||= []) << obj
+      (@shell_types_index[key] ||= []) << obj if definitions.all?(&:shell)
+    end
+  end
+
+  # Every [kind, name] key the definitions of +obj+ answer to, mapped to the
+  # definitions behind it.
+  def reference_keys(obj)
+    obj.definitions.each_with_object({}) do |definition, keys|
+      reference_kinds(definition).product(reference_names(definition)).each { |key| (keys[key] ||= []) << definition }
     end
   end
 
@@ -156,13 +184,13 @@ class PgObjects::Manager
   # well, although they have no row type since PostgreSQL 10: a type and a
   # sequence of the same name are rare, and the extra edge only orders the
   # sequence earlier.
-  def reference_kinds(obj)
-    obj.kind == :relation ? %i[relation type] : [obj.kind]
+  def reference_kinds(definition)
+    definition.kind == :relation ? %i[relation type] : [definition.kind]
   end
 
-  def reference_names(obj)
-    public_names = [obj.object_name, "public.#{obj.object_name}"]
-    public_names.include?(obj.qualified_object_name) ? public_names : [obj.qualified_object_name]
+  def reference_names(definition)
+    public_names = [definition.name, "public.#{definition.name}"]
+    public_names.include?(definition.qualified_name) ? public_names : [definition.qualified_name]
   end
 
   def find_object(dep_name, referrer = nil)

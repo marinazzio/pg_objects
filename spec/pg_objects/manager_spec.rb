@@ -434,6 +434,44 @@ RSpec.describe PgObjects::Manager do
       expect(executed).to eq(%w[B_SHELL B_IN B])
     end
 
+    it 'resolves a reference that accepts a shell type to a shell type declared by a later statement of a file' do
+      consumer = stub_db_object('b_in', kind: :function, references: [build_reference(:type, 'b', accepts_shell: true)])
+      subject.objects.push(
+        stub_db_object('b', kind: :type, references: [build_reference(:function, 'b_in')]),
+        consumer,
+        stub_db_object('types', kind: :function, object_name: 'x', extra_definitions: [build_definition(:type, 'b', shell: true)])
+      )
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[TYPES B_IN B])
+    end
+
+    it 'resolves a reference that accepts a shell type to nothing when the file declares the shell type itself' do
+      io = stub_db_object(
+        'b_io', kind: :type, object_name: 'b', shell_type: true,
+                references: [build_reference(:type, 'b', accepts_shell: true)], extra_definitions: [build_definition(:function, 'b_in')]
+      )
+      subject.objects.push(stub_db_object('b', kind: :type, references: [build_reference(:function, 'b_in')]), io)
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[B_IO B])
+    end
+
+    it 'does not take a file that declares a shell type and then defines it fully for a shell type' do
+      consumer = stub_db_object('b_in', kind: :function, references: [build_reference(:type, 'b', accepts_shell: true)])
+      subject.objects.push(
+        consumer,
+        stub_db_object('b_all', kind: :type, object_name: 'b', shell_type: true, extra_definitions: [build_definition(:type, 'b')]),
+        stub_db_object('b_shell', kind: :type, object_name: 'b', shell_type: true)
+      )
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[B_SHELL B_IN B_ALL])
+    end
+
     it 'resolves a reference that accepts a shell type to every candidate when none is a shell type' do
       consumer = stub_db_object('consumer', references: [build_reference(:type, 'b', accepts_shell: true)])
       subject.objects.push(consumer, stub_db_object('b', kind: :type))
@@ -523,6 +561,50 @@ RSpec.describe PgObjects::Manager do
       subject.load_files(:after).create_objects
 
       expect(executed).to eq(%w[F CONSUMER])
+    end
+
+    it 'resolves a reference to an object defined by a later statement of a file' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')])
+      schema_file = stub_db_object('schema', kind: :relation, object_name: 't',
+                                             extra_definitions: [build_definition(:function, 'f')])
+      subject.objects.push(consumer, schema_file)
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[SCHEMA CONSUMER])
+    end
+
+    it 'resolves a type reference to a relation defined by a later statement of a file' do
+      consumer = stub_db_object('consumer', references: [build_reference(:type, 'v')])
+      schema_file = stub_db_object('schema', kind: :relation, object_name: 't',
+                                             extra_definitions: [build_definition(:relation, 'v')])
+      subject.objects.push(consumer, schema_file)
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[SCHEMA CONSUMER])
+    end
+
+    it 'skips a reference to an object defined by a later statement of the referring file' do
+      schema_file = stub_db_object('schema', kind: :relation, object_name: 't',
+                                             references: [build_reference(:function, 'f')],
+                                             extra_definitions: [build_definition(:function, 'f')])
+      subject.objects.push(schema_file)
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[SCHEMA])
+    end
+
+    it 'counts a file defining several overloads of a name as a single candidate' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')])
+      overloads = stub_db_object('overloads', kind: :function, object_name: 'f',
+                                              extra_definitions: [build_definition(:function, 'f')])
+      subject.objects.push(consumer, overloads)
+
+      subject.create_objects
+
+      expect(subject.logger).to have_received(:debug).with('detected dependency consumer -> f (overloads.sql)')
     end
 
     it 'reports a cycle formed by detected dependencies' do

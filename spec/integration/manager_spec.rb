@@ -494,6 +494,43 @@ RSpec.describe 'Manager integration with real fixtures' do
     end
   end
 
+  context 'with a multi-statement file' do
+    let(:sql_report) { "CREATE VIEW report AS SELECT f(id) FROM v;\n" }
+    let(:sql_schema) do
+      <<~SQL
+        CREATE TABLE t (id integer, parent_id integer);
+        CREATE INDEX t_idx ON t (id);
+        CREATE FUNCTION f(i integer) RETURNS integer LANGUAGE sql RETURN i;
+        CREATE VIEW v AS SELECT f(id) AS id FROM t;
+        ALTER TABLE t ADD CONSTRAINT t_parent_fk FOREIGN KEY (parent_id) REFERENCES parents (id);
+        GRANT SELECT ON v TO PUBLIC;
+      SQL
+    end
+    let(:sql_parents) { "CREATE TABLE parents (id integer PRIMARY KEY);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      # The report uses objects defined by later statements of the schema
+      # file, and only a later statement of the schema file names parents.
+      create_file_with('integration', '1_report.sql', sql_report)
+      create_file_with('integration', '2_schema.sql', sql_schema)
+      create_file_with('integration', '3_parents.sql', sql_parents)
+    end
+
+    it 'orders the file by the references of all its statements and resolves its later objects' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_parents, sql_schema, sql_report])
+    end
+
+    it 'logs no edge from the file to the objects it defines itself' do
+      manager.load_files(:before).create_objects
+
+      expect(logger).not_to have_received(:debug).with(/detected dependency 2_schema -> (t|f|v) /)
+    end
+  end
+
   context 'with a base type, its I/O functions and its shell type in separate files' do
     let(:sql_is_empty) { "CREATE FUNCTION b_is_empty(v b) RETURNS boolean AS $$ SELECT false $$ LANGUAGE sql;\n" }
     let(:sql_things) { "CREATE TABLE things (v b);\n" }
@@ -539,6 +576,93 @@ RSpec.describe 'Manager integration with real fixtures' do
       manager.load_files(:before).create_objects
 
       expect(executed).to eq([sql_shell, sql_canon, sql_range])
+    end
+  end
+
+  context 'with the shell types of several base types declared together in one file' do
+    let(:sql_type) { "CREATE TYPE b (INPUT = b_in, OUTPUT = b_out);\n" }
+    let(:sql_io) do
+      <<~SQL
+        CREATE FUNCTION b_in(cstring) RETURNS b AS 'b_mod', 'b_in' LANGUAGE C STRICT;
+        CREATE FUNCTION b_out(b) RETURNS cstring AS 'b_mod', 'b_out' LANGUAGE C STRICT;
+      SQL
+    end
+    let(:sql_shells) { "CREATE TYPE a;\nCREATE TYPE b;\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_b.sql', sql_type)
+      create_file_with('integration', '2_b_io.sql', sql_io)
+      create_file_with('integration', '3_shells.sql', sql_shells)
+    end
+
+    it 'creates the shell types, the I/O functions, then the full type' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_shells, sql_io, sql_type])
+    end
+  end
+
+  context 'with a file of comments only' do
+    let(:sql_notes) { "-- objects are added here later\n" }
+    let(:sql_table) { "CREATE TABLE t (id integer);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_notes.sql', sql_notes)
+      create_file_with('integration', '2_t.sql', sql_table)
+    end
+
+    it 'loads and runs it along with the other files' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_notes, sql_table])
+    end
+  end
+
+  context 'with trailing statements naming objects of later files' do
+    let(:sql_api) do
+      <<~SQL
+        CREATE VIEW api AS SELECT 1 AS id;
+        GRANT EXECUTE ON FUNCTION f(integer) TO PUBLIC;
+        COMMENT ON TABLE t IS 'rows';
+      SQL
+    end
+    let(:sql_f) { "CREATE FUNCTION f(i integer) RETURNS integer LANGUAGE sql RETURN i;\n" }
+    let(:sql_t) { "CREATE TABLE t (id integer);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_api.sql', sql_api)
+      create_file_with('integration', '2_f.sql', sql_f)
+      create_file_with('integration', '3_t.sql', sql_t)
+    end
+
+    it 'creates the granted and commented objects first' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_f, sql_t, sql_api])
+    end
+  end
+
+  context 'with a table created from a query that a later file reads' do
+    let(:sql_report) { "CREATE VIEW report AS SELECT * FROM snapshot;\n" }
+    let(:sql_snapshot) { "CREATE TABLE snapshot AS SELECT 1 AS id;\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_report.sql', sql_report)
+      create_file_with('integration', '2_snapshot.sql', sql_snapshot)
+    end
+
+    it 'creates the table first' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_snapshot, sql_report])
     end
   end
 

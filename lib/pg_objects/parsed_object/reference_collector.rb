@@ -9,6 +9,14 @@
 # - every TypeName (column, cast, argument type, ...) is a +:type+ reference
 #   to its element type, so +my_type[]+ refers to +my_type+; a +%TYPE+ type
 #   (+tbl.col%TYPE+) is a +:relation+ reference to its table instead
+# - the object targeted by +GRANT+/+REVOKE+, +ALTER FUNCTION+ (+PROCEDURE+,
+#   +ROUTINE+, +AGGREGATE+, +OPERATOR+: +OWNER TO+, +SET SCHEMA+, attribute
+#   changes) and +COMMENT ON+, which name it as a bare name list or as a name
+#   with argument types rather than as a RangeVar: functions, procedures,
+#   routines and aggregates are +:function+ references, operators
+#   +:operator+, types and domains +:type+, and tables, views, materialized
+#   views, sequences and foreign tables +:relation+; a column, constraint,
+#   trigger, policy or rule refers to the +:relation+ it belongs to
 #
 # Types qualified with +pg_catalog+ are skipped: pg_query qualifies the
 # SQL-standard spellings of built-in types (+int+, +varchar+, ...) that way, and
@@ -25,6 +33,19 @@
 #
 #   ReferenceCollector.collect(stmt.view_stmt.query)
 class PgObjects::ParsedObject::ReferenceCollector
+  # Kind of reference for the object type a statement targets.
+  TARGET_KINDS = {
+    OBJECT_FUNCTION: :function, OBJECT_PROCEDURE: :function, OBJECT_ROUTINE: :function, OBJECT_AGGREGATE: :function,
+    OBJECT_OPERATOR: :operator,
+    OBJECT_TYPE: :type, OBJECT_DOMAIN: :type,
+    OBJECT_TABLE: :relation, OBJECT_VIEW: :relation, OBJECT_MATVIEW: :relation, OBJECT_SEQUENCE: :relation,
+    OBJECT_FOREIGN_TABLE: :relation
+  }.freeze
+
+  # Object types named by their relation's name followed by their own name;
+  # they refer to the relation.
+  RELATION_MEMBER_TYPES = %i[OBJECT_COLUMN OBJECT_TABCONSTRAINT OBJECT_TRIGGER OBJECT_POLICY OBJECT_RULE].freeze
+
   # Collects references from the given nodes; nil nodes are skipped.
   def self.collect(*nodes)
     new.collect(nodes)
@@ -98,6 +119,45 @@ class PgObjects::ParsedObject::ReferenceCollector
       @references << self.class.name_list_reference(:function, node.funcname)
     when PgQuery::TypeName
       visit_type_name(node)
+    else
+      visit_targets(node)
+    end
+  end
+
+  # The object a +GRANT+, +ALTER+ or +COMMENT+ statement targets; other nodes
+  # target nothing. A +GRANT ... ON ALL FUNCTIONS IN SCHEMA+ lists schema
+  # names, which are no targets.
+  def visit_targets(node)
+    case node
+    when PgQuery::GrantStmt
+      node.objects.each { |object| add_target(node.objtype, object) }
+    when PgQuery::AlterOwnerStmt, PgQuery::AlterObjectSchemaStmt
+      add_target(node.object_type, node.object)
+    when PgQuery::AlterFunctionStmt
+      add_target(node.objtype, node.func)
+    when PgQuery::CommentStmt
+      add_target(node.objtype, node.object)
+    end
+  end
+
+  # A TypeName target is collected as any other TypeName, and a RangeVar
+  # target as any other RangeVar.
+  def add_target(objtype, object)
+    object = object[object.node.to_s] if object.is_a?(PgQuery::Node)
+    names = target_names(object)
+    return unless names
+
+    if RELATION_MEMBER_TYPES.include?(objtype)
+      @references << self.class.name_list_reference(:relation, names[0...-1])
+    elsif TARGET_KINDS.key?(objtype)
+      @references << self.class.name_list_reference(TARGET_KINDS[objtype], names)
+    end
+  end
+
+  def target_names(object)
+    case object
+    when PgQuery::ObjectWithArgs then object.objname
+    when PgQuery::List then object.items
     end
   end
 

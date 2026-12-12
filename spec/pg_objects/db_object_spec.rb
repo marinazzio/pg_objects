@@ -66,15 +66,17 @@ RSpec.describe PgObjects::DbObject do
     expect(db_object.create.references).to eq([])
   end
 
-  it 'is not a shell type when the source defines another object' do
-    expect(db_object.create).not_to be_shell_type
+  it 'has the definition of the parsed object' do
+    expect(db_object.create.definitions)
+      .to eq([PgObjects::ParsedObject::Definition.new(kind: :function, name: 'my_function', qualified_name: 'my_function')])
   end
 
   context 'with an injected parser' do
     subject(:db_object) { described_class.new(file_path, parser:) }
 
-    let(:parser) { instance_double(PgObjects::Parser, fetch_references: [reference]) }
+    let(:parser) { instance_double(PgObjects::Parser, fetch_references: [reference], fetch_definitions: [definition]) }
     let(:reference) { PgObjects::ParsedObject::Reference.new(kind: :relation, name: 't') }
+    let(:definition) { PgObjects::ParsedObject::Definition.new(kind: :relation, name: 'u', qualified_name: 'u') }
 
     it 'returns the references fetched by the parser' do
       expect(db_object.references).to eq([reference])
@@ -86,12 +88,14 @@ RSpec.describe PgObjects::DbObject do
       expect(parser).to have_received(:fetch_references).once
     end
 
-    it 'memoizes whether it is a shell type', :aggregate_failures do
-      allow(parser).to receive(:fetch_shell_type).and_return(true)
+    it 'returns the definitions fetched by the parser' do
+      expect(db_object.definitions).to eq([definition])
+    end
 
-      2.times { expect(db_object).to be_shell_type }
+    it 'memoizes the definitions' do
+      2.times { db_object.definitions }
 
-      expect(parser).to have_received(:fetch_shell_type).once
+      expect(parser).to have_received(:fetch_definitions).once
     end
   end
 
@@ -101,8 +105,31 @@ RSpec.describe PgObjects::DbObject do
       fixtures_list('db_object', 'sql').grep(/shell/).first
     end
 
-    it 'is a shell type' do
-      expect(db_object.create).to be_shell_type
+    it 'has a shell type definition' do
+      expect(db_object.create.definitions)
+        .to eq([PgObjects::ParsedObject::Definition.new(kind: :type, name: 'b', qualified_name: 'b', shell: true)])
+    end
+  end
+
+  context 'when the source has comments only' do
+    let(:file_path) do
+      create_file_with 'db_object', 'comments_only.sql', "-- nothing to create yet\n"
+      fixtures_list('db_object', 'sql').grep(/comments_only/).first
+    end
+
+    it 'leaves object_name nil but still transitions to :pending', :aggregate_failures do
+      db_object.create
+
+      expect(db_object.object_name).to be_nil
+      expect(db_object.status).to eq(:pending)
+    end
+
+    it 'has no kind, references or definitions', :aggregate_failures do
+      db_object.create
+
+      expect(db_object.kind).to be_nil
+      expect(db_object.references).to eq([])
+      expect(db_object.definitions).to eq([])
     end
   end
 

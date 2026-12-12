@@ -10,8 +10,11 @@
 #   present, otherwise same as object_name; nil if parsing failed
 # [kind] kind of reference that resolves to the object (+:relation+, +:function+,
 #   +:type+, +:operator+), nil when nothing can reference it or parsing failed
-# [references] objects referenced by the SQL, detected for automatic dependencies
-# [shell_type?] whether the SQL declares a shell type (+CREATE TYPE name;+)
+# [references] objects referenced by any statement of the SQL, detected for automatic
+#   dependencies
+# [definitions] objects defined by the statements of the SQL (the first one and any
+#   later ones), which detected references resolve to; each tells whether it is
+#   a shell type
 class PgObjects::DbObject
   include Memery
 
@@ -56,8 +59,8 @@ class PgObjects::DbObject
   end
 
   memoize
-  def shell_type?
-    parser.fetch_shell_type
+  def definitions
+    parser.fetch_definitions
   end
 
   memoize

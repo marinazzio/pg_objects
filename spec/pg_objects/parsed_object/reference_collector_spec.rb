@@ -200,6 +200,47 @@ RSpec.describe PgObjects::ParsedObject::ReferenceCollector do
     expect(described_class.definition_references(definition, kinds)).to eq([])
   end
 
+  statement_targets = {
+    'GRANT EXECUTE ON FUNCTION app.f(int) TO r' => [%i[function app.f]],
+    'GRANT EXECUTE ON FUNCTION f(money) TO r' => [%i[function f], %i[type money]],
+    'REVOKE EXECUTE ON PROCEDURE p(int) FROM r' => [%i[function p]],
+    'GRANT EXECUTE ON ROUTINE f TO r' => [%i[function f]],
+    'GRANT USAGE ON TYPE app.t TO r' => [%i[type app.t]],
+    'GRANT USAGE ON DOMAIN d TO r' => [%i[type d]],
+    'GRANT SELECT ON app.x TO r' => [%i[relation app.x]],
+    'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA app TO r' => [],
+    'ALTER FUNCTION f(int) OWNER TO r' => [%i[function f]],
+    'ALTER PROCEDURE app.p() SET SCHEMA other' => [%i[function app.p]],
+    'ALTER ROUTINE f() STABLE' => [%i[function f]],
+    'ALTER OPERATOR app.+ (int, int) OWNER TO r' => [%i[operator app.+]],
+    'ALTER TABLE t OWNER TO r' => [%i[relation t]],
+    "COMMENT ON TABLE app.x IS 'c'" => [%i[relation app.x]],
+    "COMMENT ON VIEW v IS 'c'" => [%i[relation v]],
+    "COMMENT ON MATERIALIZED VIEW mv IS 'c'" => [%i[relation mv]],
+    "COMMENT ON SEQUENCE s IS 'c'" => [%i[relation s]],
+    "COMMENT ON COLUMN app.x.c IS 'c'" => [%i[relation app.x]],
+    "COMMENT ON COLUMN x.c IS 'c'" => [%i[relation x]],
+    "COMMENT ON TRIGGER trg ON app.x IS 'c'" => [%i[relation app.x]],
+    "COMMENT ON FUNCTION f(int) IS 'c'" => [%i[function f]],
+    "COMMENT ON AGGREGATE app.a(int) IS 'c'" => [%i[function app.a]],
+    "COMMENT ON PROCEDURE p() IS 'c'" => [%i[function p]],
+    "COMMENT ON TYPE app.t IS 'c'" => [%i[type app.t]],
+    "COMMENT ON DOMAIN d IS 'c'" => [%i[type d]],
+    "COMMENT ON OPERATOR app.+ (int, int) IS 'c'" => [%i[operator app.+]],
+    "COMMENT ON SCHEMA app IS 'c'" => [],
+    "COMMENT ON COLLATION app.c IS 'c'" => []
+  }.freeze
+
+  where(:sql, :targets) { statement_targets.to_a }
+
+  with_them do
+    it 'collects the object a statement targets' do
+      expected = targets.map { |kind, name| build_reference(kind, name.to_s) }
+
+      expect(described_class.collect(parse_statement(sql))).to eq(expected)
+    end
+  end
+
   it 'collects across several nodes and skips nil ones' do
     first = parse_statement('SELECT * FROM t1').select_stmt
     second = parse_statement('SELECT f()').select_stmt
