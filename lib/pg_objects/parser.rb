@@ -57,8 +57,10 @@ class PgObjects::Parser
   # References detected in every statement of the SQL
   # (PgObjects::ParsedObject::Reference values), each once; empty when parsing
   # failed. A statement that defines a known object contributes the references
-  # of that object, any other statement (+ALTER TABLE+, +GRANT+, +INSERT+, ...)
-  # every relation, function and type named anywhere in it.
+  # of that object. Any other statement (+ALTER TABLE+, +GRANT+, +COMMENT ON+,
+  # +INSERT+, ...) contributes every relation, function and type named in it
+  # the ways PgObjects::ParsedObject::ReferenceCollector recognizes, including
+  # the object a +GRANT+, +ALTER FUNCTION+ or +COMMENT ON+ targets.
   def fetch_references
     statement_objects.flat_map do |stmt, object|
       object ? object.references : PgObjects::ParsedObject::ReferenceCollector.collect(stmt)

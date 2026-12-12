@@ -51,6 +51,7 @@ RSpec.describe PgObjects::ParsedObject::Base do
     PgObjects::ParsedObject::Table => :relation,
     PgObjects::ParsedObject::View => :relation,
     PgObjects::ParsedObject::MaterializedView => :relation,
+    PgObjects::ParsedObject::TableAs => :relation,
     PgObjects::ParsedObject::Sequence => :relation,
     PgObjects::ParsedObject::Function => :function,
     PgObjects::ParsedObject::Aggregate => :function,

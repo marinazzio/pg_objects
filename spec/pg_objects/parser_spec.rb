@@ -227,6 +227,46 @@ RSpec.describe PgObjects::Parser do
     end
   end
 
+  context 'with a source of comments only' do
+    let(:source) { "-- nothing to create yet\n" }
+
+    it 'fetches no object name' do
+      expect(subject.fetch_object_name).to be_nil
+    end
+
+    it 'fetches no qualified object name' do
+      expect(subject.fetch_qualified_object_name).to be_nil
+    end
+
+    it 'fetches no kind' do
+      expect(subject.fetch_object_kind).to be_nil
+    end
+
+    it 'fetches no references or definitions', :aggregate_failures do
+      expect(subject.fetch_references).to eq([])
+      expect(subject.fetch_definitions).to eq([])
+    end
+  end
+
+  it 'fetches the definition of a table created from a query' do
+    expect(described_class.new.load('CREATE TABLE app.t2 AS SELECT * FROM t1;').fetch_definitions)
+      .to eq([build_definition(:relation, 't2', 'app.t2')])
+  end
+
+  it 'fetches the targets of trailing statements that name them without a RangeVar' do
+    source = <<~SQL
+      CREATE TABLE t (id integer);
+      GRANT EXECUTE ON FUNCTION f(integer) TO PUBLIC;
+      ALTER FUNCTION g() OWNER TO CURRENT_USER;
+      COMMENT ON TABLE x IS 'x';
+      COMMENT ON COLUMN y.id IS 'id';
+    SQL
+
+    expect(described_class.new.load(source).fetch_references).to eq(
+      [build_reference(:function, 'f'), build_reference(:function, 'g'), build_reference(:relation, 'x'), build_reference(:relation, 'y')]
+    )
+  end
+
   it 'fetches no definitions when no statement defines a known object' do
     expect(described_class.new.load(no_create_source).fetch_definitions).to eq([])
   end

@@ -604,6 +604,68 @@ RSpec.describe 'Manager integration with real fixtures' do
     end
   end
 
+  context 'with a file of comments only' do
+    let(:sql_notes) { "-- objects are added here later\n" }
+    let(:sql_table) { "CREATE TABLE t (id integer);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_notes.sql', sql_notes)
+      create_file_with('integration', '2_t.sql', sql_table)
+    end
+
+    it 'loads and runs it along with the other files' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_notes, sql_table])
+    end
+  end
+
+  context 'with trailing statements naming objects of later files' do
+    let(:sql_api) do
+      <<~SQL
+        CREATE VIEW api AS SELECT 1 AS id;
+        GRANT EXECUTE ON FUNCTION f(integer) TO PUBLIC;
+        COMMENT ON TABLE t IS 'rows';
+      SQL
+    end
+    let(:sql_f) { "CREATE FUNCTION f(i integer) RETURNS integer LANGUAGE sql RETURN i;\n" }
+    let(:sql_t) { "CREATE TABLE t (id integer);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_api.sql', sql_api)
+      create_file_with('integration', '2_f.sql', sql_f)
+      create_file_with('integration', '3_t.sql', sql_t)
+    end
+
+    it 'creates the granted and commented objects first' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_f, sql_t, sql_api])
+    end
+  end
+
+  context 'with a table created from a query that a later file reads' do
+    let(:sql_report) { "CREATE VIEW report AS SELECT * FROM snapshot;\n" }
+    let(:sql_snapshot) { "CREATE TABLE snapshot AS SELECT 1 AS id;\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_report.sql', sql_report)
+      create_file_with('integration', '2_snapshot.sql', sql_snapshot)
+    end
+
+    it 'creates the table first' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_snapshot, sql_report])
+    end
+  end
+
   context 'with mixed file extensions' do
     let(:extensions) { %w[sql txt] }
 
