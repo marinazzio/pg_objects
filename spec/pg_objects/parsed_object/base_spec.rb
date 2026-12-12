@@ -35,6 +35,10 @@ RSpec.describe PgObjects::ParsedObject::Base do
     expect(base.references).to eq([])
   end
 
+  it 'is not a shell type by default' do
+    expect(base.shell_type?).to be(false)
+  end
+
   it 'declares no kind' do
     expect(described_class.kind).to be_nil
   end
@@ -43,30 +47,32 @@ RSpec.describe PgObjects::ParsedObject::Base do
     expect(PgObjects::ParsedObject::Table.new(stmt).kind).to eq(:relation)
   end
 
-  where(:klass, :kind) do
-    PgObjects::ParsedObject::Table              | :relation
-    PgObjects::ParsedObject::View               | :relation
-    PgObjects::ParsedObject::MaterializedView   | :relation
-    PgObjects::ParsedObject::Sequence           | :relation
-    PgObjects::ParsedObject::Function           | :function
-    PgObjects::ParsedObject::Aggregate          | :function
-    PgObjects::ParsedObject::Type               | :type
-    PgObjects::ParsedObject::BaseType           | :type
-    PgObjects::ParsedObject::Domain             | :type
-    PgObjects::ParsedObject::EnumType           | :type
-    PgObjects::ParsedObject::RangeType          | :type
-    PgObjects::ParsedObject::Conversion         | nil
-    PgObjects::ParsedObject::EventTrigger       | nil
-    PgObjects::ParsedObject::Extension          | nil
-    PgObjects::ParsedObject::Index              | nil
-    PgObjects::ParsedObject::Operator           | nil
-    PgObjects::ParsedObject::OperatorClass      | nil
-    PgObjects::ParsedObject::Policy             | nil
-    PgObjects::ParsedObject::Rule               | nil
-    PgObjects::ParsedObject::TextSearchParser   | nil
-    PgObjects::ParsedObject::TextSearchTemplate | nil
-    PgObjects::ParsedObject::Trigger            | nil
-  end
+  kind_table = { # rubocop:disable RSpec/LeakyLocalVariable
+    PgObjects::ParsedObject::Table => :relation,
+    PgObjects::ParsedObject::View => :relation,
+    PgObjects::ParsedObject::MaterializedView => :relation,
+    PgObjects::ParsedObject::Sequence => :relation,
+    PgObjects::ParsedObject::Function => :function,
+    PgObjects::ParsedObject::Aggregate => :function,
+    PgObjects::ParsedObject::Type => :type,
+    PgObjects::ParsedObject::BaseType => :type,
+    PgObjects::ParsedObject::Domain => :type,
+    PgObjects::ParsedObject::EnumType => :type,
+    PgObjects::ParsedObject::RangeType => :type,
+    PgObjects::ParsedObject::Conversion => nil,
+    PgObjects::ParsedObject::EventTrigger => nil,
+    PgObjects::ParsedObject::Extension => nil,
+    PgObjects::ParsedObject::Index => nil,
+    PgObjects::ParsedObject::Operator => nil,
+    PgObjects::ParsedObject::OperatorClass => nil,
+    PgObjects::ParsedObject::Policy => nil,
+    PgObjects::ParsedObject::Rule => nil,
+    PgObjects::ParsedObject::TextSearchParser => nil,
+    PgObjects::ParsedObject::TextSearchTemplate => nil,
+    PgObjects::ParsedObject::Trigger => nil
+  }.freeze
+
+  where(:klass, :kind) { kind_table.to_a }
 
   with_them do
     it 'declares the kind used to resolve references' do
@@ -75,6 +81,6 @@ RSpec.describe PgObjects::ParsedObject::Base do
   end
 
   it 'covers every parsed object class in the kind table' do
-    expect(described_class.subclasses.count(&:name)).to eq(22)
+    expect(described_class.subclasses.select(&:name)).to match_array(kind_table.keys)
   end
 end
