@@ -32,10 +32,19 @@ class PgObjects::ParsedObjectFactory
     OBJECT_TYPE: PgObjects::ParsedObject::BaseType
   }.freeze
 
+  CREATE_TABLE_AS_DISPATCH = {
+    OBJECT_MATVIEW: PgObjects::ParsedObject::MaterializedView,
+    OBJECT_TABLE: PgObjects::ParsedObject::TableAs
+  }.freeze
+
   # Parsed object of the first statement of a parsed query; raises
-  # PgObjects::UnknownObjectTypeError when it defines no known object.
+  # PgObjects::UnknownObjectTypeError when it defines no known object or has
+  # no statement at all (an empty or comment-only source).
   def self.create_object(input_data)
-    new(input_data.tree.stmts[0].stmt).create_object
+    first = input_data.tree.stmts.first
+    raise PgObjects::UnknownObjectTypeError, 'no statement defines an object' unless first
+
+    new(first.stmt).create_object
   end
 
   # Parsed object of a single statement node, or nil when the statement
@@ -69,7 +78,7 @@ class PgObjects::ParsedObjectFactory
     when :define_stmt
       DEFINE_STMT_DISPATCH[stmt.define_stmt.kind]
     when :create_table_as_stmt
-      PgObjects::ParsedObject::MaterializedView if stmt.create_table_as_stmt.objtype == :OBJECT_MATVIEW
+      CREATE_TABLE_AS_DISPATCH[stmt.create_table_as_stmt.objtype]
     else
       DISPATCH[stmt.node]
     end

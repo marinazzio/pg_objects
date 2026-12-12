@@ -342,6 +342,24 @@ RSpec.describe 'Manager integration with real fixtures' do
     end
   end
 
+  context 'with two mutually calling polymorphic SQL-language functions' do
+    let(:sql_ping) { "CREATE FUNCTION ping(v anyelement) RETURNS anyelement AS $$ SELECT pong(v) $$ LANGUAGE sql;\n" }
+    let(:sql_pong) { "CREATE FUNCTION pong(v anyelement) RETURNS anyelement AS $$ SELECT ping(v) $$ LANGUAGE sql;\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', 'ping.sql', sql_ping)
+      create_file_with('integration', 'pong.sql', sql_pong)
+    end
+
+    it 'creates both in file order, as their string bodies are not checked against existing objects' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_ping, sql_pong])
+    end
+  end
+
   context 'with SQL-language function bodies calling other functions' do
     let(:sql_report) do
       "CREATE FUNCTION report() RETURNS bigint AS $$ SELECT total(3) + atomic_total() $$ LANGUAGE sql;\n"
@@ -579,6 +597,141 @@ RSpec.describe 'Manager integration with real fixtures' do
       manager.load_files(:before).create_objects
 
       expect(executed).to eq([sql_orders, sql_top, sql_big])
+    end
+  end
+
+  context 'with a base type, its I/O functions and its shell type in separate files' do
+    let(:sql_is_empty) { "CREATE FUNCTION b_is_empty(v b) RETURNS boolean AS $$ SELECT false $$ LANGUAGE sql;\n" }
+    let(:sql_things) { "CREATE TABLE things (v b);\n" }
+    let(:sql_type) { "CREATE TYPE b (INPUT = b_in, OUTPUT = b_out, INTERNALLENGTH = 16);\n" }
+    let(:sql_in) { "CREATE FUNCTION b_in(cstring) RETURNS b AS 'b_mod', 'b_in' LANGUAGE C STRICT;\n" }
+    let(:sql_out) { "CREATE FUNCTION b_out(b) RETURNS cstring AS 'b_mod', 'b_out' LANGUAGE C STRICT;\n" }
+    let(:sql_shell) { "CREATE TYPE b;\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      # The C I/O functions need only the shell type; the SQL function and the
+      # table need the full definition, which needs the I/O functions.
+      create_file_with('integration', '1_b_is_empty.sql', sql_is_empty)
+      create_file_with('integration', '2_things.sql', sql_things)
+      create_file_with('integration', '3_b.sql', sql_type)
+      create_file_with('integration', '4_b_in.sql', sql_in)
+      create_file_with('integration', '5_b_out.sql', sql_out)
+      create_file_with('integration', '6_b_shell.sql', sql_shell)
+    end
+
+    it 'creates the shell type, the I/O functions, the full type, then its users' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_shell, sql_in, sql_out, sql_type, sql_is_empty, sql_things])
+    end
+  end
+
+  context 'with a range type, its canonical function and its shell type in separate files' do
+    let(:sql_range) { "CREATE TYPE r AS RANGE (subtype = float8, canonical = r_canon);\n" }
+    let(:sql_canon) { "CREATE FUNCTION r_canon(r) RETURNS r AS 'r_mod', 'r_canon' LANGUAGE C STRICT IMMUTABLE;\n" }
+    let(:sql_shell) { "CREATE TYPE r;\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_r.sql', sql_range)
+      create_file_with('integration', '2_r_canon.sql', sql_canon)
+      create_file_with('integration', '3_r_shell.sql', sql_shell)
+    end
+
+    it 'creates the shell type, the canonical function, then the range type' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_shell, sql_canon, sql_range])
+    end
+  end
+
+  context 'with the shell types of several base types declared together in one file' do
+    let(:sql_type) { "CREATE TYPE b (INPUT = b_in, OUTPUT = b_out);\n" }
+    let(:sql_io) do
+      <<~SQL
+        CREATE FUNCTION b_in(cstring) RETURNS b AS 'b_mod', 'b_in' LANGUAGE C STRICT;
+        CREATE FUNCTION b_out(b) RETURNS cstring AS 'b_mod', 'b_out' LANGUAGE C STRICT;
+      SQL
+    end
+    let(:sql_shells) { "CREATE TYPE a;\nCREATE TYPE b;\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_b.sql', sql_type)
+      create_file_with('integration', '2_b_io.sql', sql_io)
+      create_file_with('integration', '3_shells.sql', sql_shells)
+    end
+
+    it 'creates the shell types, the I/O functions, then the full type' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_shells, sql_io, sql_type])
+    end
+  end
+
+  context 'with a file of comments only' do
+    let(:sql_notes) { "-- objects are added here later\n" }
+    let(:sql_table) { "CREATE TABLE t (id integer);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_notes.sql', sql_notes)
+      create_file_with('integration', '2_t.sql', sql_table)
+    end
+
+    it 'loads and runs it along with the other files' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_notes, sql_table])
+    end
+  end
+
+  context 'with trailing statements naming objects of later files' do
+    let(:sql_api) do
+      <<~SQL
+        CREATE VIEW api AS SELECT 1 AS id;
+        GRANT EXECUTE ON FUNCTION f(integer) TO PUBLIC;
+        COMMENT ON TABLE t IS 'rows';
+      SQL
+    end
+    let(:sql_f) { "CREATE FUNCTION f(i integer) RETURNS integer LANGUAGE sql RETURN i;\n" }
+    let(:sql_t) { "CREATE TABLE t (id integer);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_api.sql', sql_api)
+      create_file_with('integration', '2_f.sql', sql_f)
+      create_file_with('integration', '3_t.sql', sql_t)
+    end
+
+    it 'creates the granted and commented objects first' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_f, sql_t, sql_api])
+    end
+  end
+
+  context 'with a table created from a query that a later file reads' do
+    let(:sql_report) { "CREATE VIEW report AS SELECT * FROM snapshot;\n" }
+    let(:sql_snapshot) { "CREATE TABLE snapshot AS SELECT 1 AS id;\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', '1_report.sql', sql_report)
+      create_file_with('integration', '2_snapshot.sql', sql_snapshot)
+    end
+
+    it 'creates the table first' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_snapshot, sql_report])
     end
   end
 

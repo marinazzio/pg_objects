@@ -32,6 +32,14 @@ RSpec.describe PgObjects::ParsedObject::Operator do
     end
   end
 
+  context 'with the same type on both sides' do
+    let(:stmt) { parse_statement('CREATE OPERATOR ~~~ (FUNCTION = t_match, LEFTARG = t, RIGHTARG = t)') }
+
+    it 'references the shared argument type once' do
+      expect(subject.references).to eq([build_reference(:function, 't_match'), build_reference(:type, 't')])
+    end
+  end
+
   context 'with PROCEDURE and a built-in argument type' do
     let(:stmt) { parse_statement('CREATE OPERATOR !!! (PROCEDURE = fact, RIGHTARG = bigint)') }
 

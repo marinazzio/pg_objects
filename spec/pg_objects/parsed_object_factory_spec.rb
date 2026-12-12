@@ -27,6 +27,7 @@ RSpec.describe PgObjects::ParsedObjectFactory do
       rule_source                 | PgObjects::ParsedObject::Rule
       sequence_source             | PgObjects::ParsedObject::Sequence
       table_source                | PgObjects::ParsedObject::Table
+      table_as_source             | PgObjects::ParsedObject::TableAs
       text_search_parser_source   | PgObjects::ParsedObject::TextSearchParser
       text_search_template_source | PgObjects::ParsedObject::TextSearchTemplate
       trigger_source              | PgObjects::ParsedObject::Trigger
@@ -86,8 +87,14 @@ RSpec.describe PgObjects::ParsedObjectFactory do
     expect(described_class.recognize(parse_statement("CREATE COLLATION german (locale = 'de_DE');"))).to be_nil
   end
 
-  it 'recognizes nothing in a CREATE TABLE AS that is not a materialized view' do
-    expect(described_class.recognize(parse_statement('CREATE TABLE t AS SELECT 1;'))).to be_nil
+  it 'recognizes a CREATE TABLE AS node as a table' do
+    expect(described_class.recognize(parse_statement(table_as_source)))
+      .to be_an_instance_of(PgObjects::ParsedObject::TableAs)
+  end
+
+  it 'raises UnknownObjectTypeError for a parsed query without statements' do
+    expect { described_class.create_object(PgQuery.parse("-- only a comment\n")) }
+      .to raise_error(PgObjects::UnknownObjectTypeError, 'no statement defines an object')
   end
 
   context 'with thread safety' do

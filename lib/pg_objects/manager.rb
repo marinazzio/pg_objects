@@ -92,6 +92,14 @@ class PgObjects::Manager
   # candidate. Objects of the other before/after set are never loaded
   # together with +obj+, so references to them are unmatched as well.
   # Nothing is detected for a file with +no_auto_dependencies+.
+  #
+  # A reference that accepts a shell type resolves to the shell type
+  # candidates only, when there are any. A base type and its I/O functions
+  # (or a range type and its canonical function) refer to each other, and
+  # PostgreSQL breaks that cycle with a shell type: since it refuses to create
+  # such a function for a type that does not exist even as a shell, a loaded
+  # set that creates them always declares the shell type somewhere. A file
+  # declaring the shell type itself satisfies such references on its own.
   def detected_dependencies(obj)
     return [] unless config.auto_detect_dependencies
     return [] if obj.no_auto_dependencies?
@@ -100,11 +108,21 @@ class PgObjects::Manager
   end
 
   def resolve_reference(reference, referrer)
-    candidates = @references_index.fetch([reference.kind, reference.name], []) - [referrer]
+    candidates = reference_candidates(reference) - [referrer]
     ignored, kept = candidates.partition { |candidate| ignored_edge?(referrer, reference, candidate) }
     log_edge('ignored detected dependency', referrer, reference, ignored) unless ignored.empty?
     log_edge('detected dependency', referrer, reference, kept) unless kept.empty?
     kept
+  end
+
+  # Candidates are narrowed to shell types before the referrer is skipped, so
+  # a file that declares the shell type itself needs no other file for it.
+  def reference_candidates(reference)
+    key = [reference.kind, reference.name]
+    candidates = @references_index.fetch(key, [])
+    return candidates unless reference.accepts_shell
+
+    @shell_types_index.fetch(key, []).then { |shell_types| shell_types.empty? ? candidates : shell_types }
   end
 
   # An +ignore_dependency+ entry drops the edge when it names the candidate the
@@ -151,18 +169,37 @@ class PgObjects::Manager
   # +public.name+. Other entries of the search_path are not considered.
   # Objects without a kind land under a nil kind, which no reference carries,
   # so they are never matched.
+  #
+  # A file is also a shell type candidate for a key when every definition of
+  # that key in the file is a shell type: a file that declares a shell type
+  # and then defines the type fully provides the full type, not only a shell.
   def build_references_index
-    @references_index = objects.each_with_object({}) do |obj, index|
-      reference_keys(obj).each { |key| (index[key] ||= []) << obj }
+    @references_index = {}
+    @shell_types_index = {}
+    objects.each { |obj| index_references(obj) }
+  end
+
+  def index_references(obj)
+    reference_keys(obj).each do |key, definitions|
+      (@references_index[key] ||= []) << obj
+      (@shell_types_index[key] ||= []) << obj if definitions.all?(&:shell)
     end
   end
 
+  # Every [kind, name] key the definitions of +obj+ answer to, mapped to the
+  # definitions behind it.
   def reference_keys(obj)
-    obj.definitions.flat_map { |definition| reference_kinds(definition).product(reference_names(definition)) }.uniq
+    obj.definitions.each_with_object({}) do |definition, keys|
+      reference_kinds(definition).product(reference_names(definition)).each { |key| (keys[key] ||= []) << definition }
+    end
   end
 
   # A table, view or materialized view also defines a composite type of the
   # same name (its row type), so relations answer to type references too.
+  # Sequences share the +:relation+ kind and answer to type references as
+  # well, although they have no row type since PostgreSQL 10: a type and a
+  # sequence of the same name are rare, and the extra edge only orders the
+  # sequence earlier.
   def reference_kinds(definition)
     definition.kind == :relation ? %i[relation type] : [definition.kind]
   end

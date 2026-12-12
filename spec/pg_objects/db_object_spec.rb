@@ -112,6 +112,40 @@ RSpec.describe PgObjects::DbObject do
     end
   end
 
+  context 'when the source declares a shell type' do
+    let(:file_path) do
+      create_file_with 'db_object', 'shell.sql', 'CREATE TYPE b;'
+      fixtures_list('db_object', 'sql').grep(/shell/).first
+    end
+
+    it 'has a shell type definition' do
+      expect(db_object.create.definitions)
+        .to eq([PgObjects::ParsedObject::Definition.new(kind: :type, name: 'b', qualified_name: 'b', shell: true)])
+    end
+  end
+
+  context 'when the source has comments only' do
+    let(:file_path) do
+      create_file_with 'db_object', 'comments_only.sql', "-- nothing to create yet\n"
+      fixtures_list('db_object', 'sql').grep(/comments_only/).first
+    end
+
+    it 'leaves object_name nil but still transitions to :pending', :aggregate_failures do
+      db_object.create
+
+      expect(db_object.object_name).to be_nil
+      expect(db_object.status).to eq(:pending)
+    end
+
+    it 'has no kind, references or definitions', :aggregate_failures do
+      db_object.create
+
+      expect(db_object.kind).to be_nil
+      expect(db_object.references).to eq([])
+      expect(db_object.definitions).to eq([])
+    end
+  end
+
   context 'when the source cannot be parsed into a known object' do
     let(:file_path) do
       create_file_with 'db_object', 'unparseable.sql', 'SELECT 1;'

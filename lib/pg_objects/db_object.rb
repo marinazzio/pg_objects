@@ -13,7 +13,8 @@
 # [references] objects referenced by any statement of the SQL, detected for automatic
 #   dependencies
 # [definitions] objects defined by the statements of the SQL (the first one and any
-#   later ones), which detected references resolve to
+#   later ones), which detected references resolve to; each tells whether it is
+#   a shell type
 # [dependencies] names listed by +depends_on+ directives
 # [ignored_dependencies] names listed by +ignore_dependency+ directives, whose
 #   detected dependencies are dropped

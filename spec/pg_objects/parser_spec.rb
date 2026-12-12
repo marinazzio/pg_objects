@@ -103,7 +103,9 @@ RSpec.describe PgObjects::Parser do
     let(:factory) { class_double(PgObjects::ParsedObjectFactory) }
     let(:reference) { PgObjects::ParsedObject::Reference.new(kind: :function, name: 'f') }
     let(:parsed_object) do
-      instance_double(PgObjects::ParsedObject::Base, references: [reference], kind: :relation, name: 't', qualified_name: 't')
+      instance_double(
+        PgObjects::ParsedObject::Base, references: [reference], kind: :relation, name: 't', qualified_name: 't', shell_type?: false
+      )
     end
 
     before { allow(factory).to receive_messages(create_object: parsed_object, recognize: parsed_object) }
@@ -122,6 +124,17 @@ RSpec.describe PgObjects::Parser do
 
       expect(factory).to have_received(:recognize).once
     end
+  end
+
+  it 'fetches the definition of a shell type as a shell' do
+    expect(described_class.new.load('CREATE TYPE b;').fetch_definitions).to eq([build_definition(:type, 'b', shell: true)])
+  end
+
+  it 'fetches both the shell and the full definition of a type declared and defined in one file' do
+    source = "CREATE TYPE b;\nCREATE TYPE b (INPUT = b_in, OUTPUT = b_out);\n"
+
+    expect(described_class.new.load(source).fetch_definitions)
+      .to eq([build_definition(:type, 'b', shell: true), build_definition(:type, 'b')])
   end
 
   it 'fetches the kind of a supported object' do
@@ -212,6 +225,46 @@ RSpec.describe PgObjects::Parser do
     it 'fetches the references of every statement' do
       expect(subject.fetch_references).to eq([build_reference(:relation, 'settings'), build_reference(:function, 'f')])
     end
+  end
+
+  context 'with a source of comments only' do
+    let(:source) { "-- nothing to create yet\n" }
+
+    it 'fetches no object name' do
+      expect(subject.fetch_object_name).to be_nil
+    end
+
+    it 'fetches no qualified object name' do
+      expect(subject.fetch_qualified_object_name).to be_nil
+    end
+
+    it 'fetches no kind' do
+      expect(subject.fetch_object_kind).to be_nil
+    end
+
+    it 'fetches no references or definitions', :aggregate_failures do
+      expect(subject.fetch_references).to eq([])
+      expect(subject.fetch_definitions).to eq([])
+    end
+  end
+
+  it 'fetches the definition of a table created from a query' do
+    expect(described_class.new.load('CREATE TABLE app.t2 AS SELECT * FROM t1;').fetch_definitions)
+      .to eq([build_definition(:relation, 't2', 'app.t2')])
+  end
+
+  it 'fetches the targets of trailing statements that name them without a RangeVar' do
+    source = <<~SQL
+      CREATE TABLE t (id integer);
+      GRANT EXECUTE ON FUNCTION f(integer) TO PUBLIC;
+      ALTER FUNCTION g() OWNER TO CURRENT_USER;
+      COMMENT ON TABLE x IS 'x';
+      COMMENT ON COLUMN y.id IS 'id';
+    SQL
+
+    expect(described_class.new.load(source).fetch_references).to eq(
+      [build_reference(:function, 'f'), build_reference(:function, 'g'), build_reference(:relation, 'x'), build_reference(:relation, 'y')]
+    )
   end
 
   it 'fetches no definitions when no statement defines a known object' do

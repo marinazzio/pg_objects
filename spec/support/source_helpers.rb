@@ -62,6 +62,10 @@ module SourceHelpers
     "CREATE MATERIALIZED VIEW #{name} AS SELECT 1, 2, 3;"
   end
 
+  def table_as_source(name = 'some_table_as_name')
+    "CREATE TABLE #{name} AS SELECT 1, 2, 3;"
+  end
+
   def conversion_source(name = 'some_conversion_name')
     "CREATE CONVERSION #{name} FOR 'UTF8' TO 'LATIN1' FROM myfunc;"
   end
