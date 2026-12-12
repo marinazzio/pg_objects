@@ -7,6 +7,7 @@ RSpec.describe 'Manager against a real PostgreSQL database' do
   let(:config) { PgObjects::Config.config }
   let(:objects_path) { File.join(fixtures_root_path, 'pg') }
   let(:auto_detect) { false }
+  let(:transactional) { true }
 
   let(:manager) do
     PgObjects::Manager.new(db_object_factory: PgObjects::DbObjectFactory.new, config:, logger:, connection: scratch_connection)
@@ -18,7 +19,7 @@ RSpec.describe 'Manager against a real PostgreSQL database' do
     FileUtils.rm_rf(objects_path)
 
     allow(config).to receive_messages(
-      before_path: objects_path, extensions: ['sql'], silent: true, transactional: true, auto_detect_dependencies: auto_detect
+      before_path: objects_path, extensions: ['sql'], silent: true, transactional:, auto_detect_dependencies: auto_detect
     )
   end
 
@@ -57,6 +58,7 @@ RSpec.describe 'Manager against a real PostgreSQL database' do
     let(:auto_detect) { true }
 
     before do
+      create_file_with('pg', '0_audit_log.sql', 'CREATE TABLE audit_log (id bigint PRIMARY KEY);')
       create_file_with('pg', 'a_order_report.sql', 'CREATE VIEW order_report AS SELECT order_total() AS total;')
       create_file_with('pg', 'b_order_total.sql', <<~SQL)
         CREATE FUNCTION order_total() RETURNS numeric LANGUAGE sql AS $$ SELECT coalesce(sum(amount), 0) FROM orders $$;
@@ -78,11 +80,21 @@ RSpec.describe 'Manager against a real PostgreSQL database' do
     context 'when detection is off' do
       let(:auto_detect) { false }
 
-      it 'is rejected by PostgreSQL in file order and leaves nothing behind', :aggregate_failures do
+      it 'is rejected by PostgreSQL in file order and rolls back the files run before', :aggregate_failures do
         expect { create_objects }.to raise_error(ActiveRecord::StatementInvalid) { |error|
           expect(error.cause).to be_a(PG::UndefinedFunction)
         }
         expect(scratch_connection.tables).to be_empty
+      end
+    end
+
+    context 'when detection is off and the run is not transactional' do
+      let(:auto_detect) { false }
+      let(:transactional) { false }
+
+      it 'keeps the files run before the failure', :aggregate_failures do
+        expect { create_objects }.to raise_error(ActiveRecord::StatementInvalid)
+        expect(scratch_connection.tables).to eq(['audit_log'])
       end
     end
   end
@@ -156,7 +168,9 @@ RSpec.describe 'Manager against a real PostgreSQL database' do
 
     it 'raises CyclicDependencyError before running any SQL', :aggregate_failures do
       expect { create_objects }.to raise_error(PgObjects::CyclicDependencyError, 'a_ping -> b_pong -> a_ping')
-      expect(scratch_connection.select_value("SELECT count(*) FROM pg_proc WHERE proname IN ('ping', 'pong')")).to eq(0)
+      expect(scratch_connection.select_value(<<~SQL.squish)).to eq(0)
+        SELECT count(*) FROM pg_proc WHERE proname IN ('ping', 'pong') AND pronamespace = current_schema()::regnamespace
+      SQL
     end
 
     context 'when ping ignores its dependency on pong' do
