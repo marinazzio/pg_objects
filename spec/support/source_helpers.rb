@@ -1,6 +1,11 @@
 # frozen_string_literal: true
 
 module SourceHelpers
+  # The first statement of +sql+ as a pg_query node.
+  def parse_statement(sql)
+    PgQuery.parse(sql).tree.stmts[0].stmt
+  end
+
   def table_source(name = 'no_reason_for_this')
     <<~SQL
       CREATE TABLE #{name} (
