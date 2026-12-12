@@ -73,6 +73,140 @@ CREATE FUNCTION my_func()
 ...
 ```
 
+### Automatic dependency detection
+
+Instead of listing every dependency by hand, you can let the gem find them in
+the SQL itself. The feature is opt-in:
+
+```ruby
+PgObjects.configure do |config|
+  config.auto_detect_dependencies = true # default: false
+end
+```
+
+or `auto_detect_dependencies: true` in `pg_objects.yml`.
+
+With the flag on, every object file is parsed with
+[pg_query](https://github.com/pganalyze/pg_query) and the objects it refers to
+are created first, in addition to anything listed in `--!depends_on`. Files
+with no dependencies between them keep their usual (sorted path) order.
+
+#### What is detected
+
+| Object | Detected references |
+| --- | --- |
+| `VIEW`, `MATERIALIZED VIEW` | tables, views, functions and types used in the query (CTE names excluded) |
+| `INDEX` | the indexed table, functions and types in index expressions and the `WHERE` clause |
+| `TRIGGER` | the table, the `FROM` table of a constraint trigger, the `WHEN` condition, the `EXECUTE FUNCTION` function |
+| `TABLE` | column types, `REFERENCES` targets, functions in `DEFAULT` / `CHECK` / generated columns, `INHERITS`, `LIKE`, `PARTITION OF`, `OF type` |
+| `FUNCTION` | argument, default and return types (`RETURNS SETOF users` counts as `users`); the body of `LANGUAGE sql` functions (see below) |
+| `DOMAIN` | the base type, `CHECK` and `DEFAULT` expressions |
+| `TYPE` | attribute types (composite), subtype and `subtype_diff` / `canonical` functions (range), I/O and other support functions, `ELEMENT` / `LIKE` types (base) |
+| `AGGREGATE` | argument and state types, support functions, `SORTOP` |
+| `OPERATOR` | the implementing function, `RESTRICT` / `JOIN` functions, argument types |
+| `OPERATOR CLASS` | the indexed type, operators, support functions, `STORAGE` type |
+| `POLICY` | the table, `USING` and `WITH CHECK` expressions |
+| `RULE` | the table, `WHERE` condition and every action (`NEW` / `OLD` ignored) |
+| `EVENT TRIGGER`, `CONVERSION`, `TEXT SEARCH PARSER`, `TEXT SEARCH TEMPLATE` | their functions |
+
+Every statement in a file is scanned, not only the first one, so a file like
+
+```sql
+CREATE TABLE orders (id bigint PRIMARY KEY, user_id bigint);
+CREATE INDEX orders_user_idx ON orders (user_id);
+ALTER TABLE orders ADD FOREIGN KEY (user_id) REFERENCES users (id);
+GRANT SELECT ON orders TO reporting;
+```
+
+depends on `users`. Statements that define no object (`ALTER TABLE`, `GRANT`,
+`INSERT`, `COMMENT`, ...) contribute every table, function and type they name.
+Objects defined by any statement of a file can be referenced by other files.
+
+#### How references are resolved
+
+Detected references are resolved leniently, unlike `--!depends_on`, which
+raises when its target is missing or ambiguous:
+
+- A reference is matched only against objects of the same kind: relations
+  (tables, views, materialized views, sequences), functions (including
+  aggregates), types (including domains and the row types of tables and
+  views) and operators. A table and a function both named `foo` never mix.
+- A reference that matches no loaded object is **skipped**: built-in
+  functions and types, tables created by migrations, extension objects.
+- References to the file's own objects (a recursive function, a
+  self-referencing foreign key) are **skipped**.
+- A name matching several objects (function overloads in separate files)
+  depends on **all** of them, since argument types are not compared.
+- Objects in the `before` and `after` sets are never loaded together, so a
+  reference across the two sets is **skipped**.
+- A cycle made of detected dependencies raises
+  `PgObjects::CyclicDependencyError`, the same as for explicit ones. Break it
+  with `--!ignore_dependency` (see below).
+
+#### Function bodies
+
+The body of a SQL-language function (`LANGUAGE sql` with a `$$` body,
+`BEGIN ATOMIC ... END`, or `RETURN expr`) is parsed and its references
+count. The body of a PL/pgSQL function, or one in any other language, is
+**not** scanned: only its argument and return types are. PostgreSQL itself
+does not check a PL/pgSQL body when the function is created, and objects it
+uses are looked up only when it runs. Scanning it would add dependencies
+that PostgreSQL does not need, and two PL/pgSQL functions calling each other
+would give a false cycle. If a PL/pgSQL function must still come after some
+object, list it in `--!depends_on`.
+
+#### Directives
+
+Two directives adjust detection for a single file. They follow the same
+syntax as `depends_on` (start of line, `--!` or `#!`) and do nothing when
+`auto_detect_dependencies` is off:
+
+```sql
+--!ignore_dependency audit_log, legacy_fn
+--!no_auto_dependencies order is managed by hand here
+```
+
+- `ignore_dependency` drops the detected dependencies on the named objects.
+  Use the same name forms as `depends_on` (file name, file path, object name,
+  schema-qualified name) or the referenced name as written in the SQL.
+  Names that match nothing are ignored.
+- `no_auto_dependencies` turns detection off for this file: it gets no
+  detected dependencies (other files may still depend on it). Text after
+  the directive is allowed as a note.
+
+Neither directive affects `--!depends_on`, which always applies.
+
+#### Seeing detected dependencies
+
+Each detected dependency is logged at debug level, in the regular output
+(unless `silent` is on):
+
+```
+== [DEBUG] detected dependency orders_view -> users (users.sql) ================
+== [DEBUG] detected dependency report -> f (2 candidates: f_int.sql, f_text.sql)
+== [DEBUG] ignored detected dependency pong -> ping (ping.sql) =================
+```
+
+The line names the referring file, the referenced name and the file(s) it
+resolved to. References that resolved to nothing are not logged.
+
+#### Known limitations
+
+- Unqualified names resolve only against objects that are unqualified or
+  qualified with `public.`; `users` does not match `app.users` even when
+  `app` is on the `search_path`. Use qualified names in such files, or
+  `--!depends_on`.
+- `nextval('my_seq')` and other names inside string literals are not
+  detected.
+- Custom operators used in expressions (`a === b` in a view or SQL function)
+  are not detected; only operator classes and `SORTOP` refer to operators.
+- An operator's `COMMUTATOR` and `NEGATOR` are not dependencies: PostgreSQL
+  creates a missing one as a shell, and a pair naming each other would form a
+  cycle.
+- Two overloads of one function in separate files whose SQL bodies both call
+  that name depend on each other and raise `CyclicDependencyError`; use
+  `--!ignore_dependency` on one of them.
+
 ## Configuration
 
 You have the option to configure the gem using either a YAML file or a Ruby initializer. The priority order for configuration is as follows:
@@ -115,6 +249,10 @@ transactional: true
 
 # Whether to install the Rake hooks that auto-create objects (default: true)
 auto_hook_migrations: true
+
+# Order objects by references found in their SQL as well as by
+# --!depends_on directives (default: false), see "Automatic dependency detection"
+auto_detect_dependencies: false
 ```
 
 ### Initializer
@@ -128,6 +266,7 @@ PgObjects.configure do |config|
   config.extensions = ['sql', 'txt'] # default: 'sql'
   config.silent = true # suppress non-error output to console (errors are always printed), default: false
   config.transactional = false # opt out of the wrapping transaction, default: true
+  config.auto_detect_dependencies = true # order objects by references found in their SQL, default: false
 end
 ```
 

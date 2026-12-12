@@ -555,6 +555,28 @@ RSpec.describe 'Manager integration with real fixtures' do
     end
   end
 
+  context 'with a detected cycle broken by ignoring the public-qualified name of a later statement' do
+    let(:sql_schema) do
+      "CREATE TABLE t (id int);\nCREATE FUNCTION ping(n int) RETURNS int AS $$ SELECT pong(n - 1) $$ LANGUAGE sql;\n"
+    end
+    let(:sql_pong) do
+      "--!ignore_dependency public.ping\nCREATE FUNCTION pong(n int) RETURNS int LANGUAGE sql RETURN ping(n - 1);\n"
+    end
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      create_file_with('integration', 'pong.sql', sql_pong)
+      create_file_with('integration', 'schema.sql', sql_schema)
+    end
+
+    it 'keeps only the edge that is not ignored' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_pong, sql_schema])
+    end
+  end
+
   context 'with a view ignoring the detected dependency it also lists in depends_on' do
     let(:sql_top) do
       "--!ignore_dependency app.big_orders\n--!depends_on 2_big_orders\n" \

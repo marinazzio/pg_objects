@@ -722,6 +722,62 @@ RSpec.describe PgObjects::Manager do
       expect(executed).to eq(%w[CONSUMER SCHEMA])
     end
 
+    it 'drops a detected edge to an object defined later in a file ignored by its public-qualified name' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')], ignored_dependencies: ['public.f'])
+      schema_file = stub_db_object('schema', kind: :relation, object_name: 't',
+                                             extra_definitions: [build_definition(:function, 'f')])
+      subject.objects.push(consumer, schema_file)
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER SCHEMA])
+    end
+
+    it 'drops a public-qualified detected edge to an object defined later in a file ignored by its plain name' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'public.f')], ignored_dependencies: ['f'])
+      schema_file = stub_db_object('schema', kind: :relation, object_name: 't',
+                                             extra_definitions: [build_definition(:function, 'f')])
+      subject.objects.push(consumer, schema_file)
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER SCHEMA])
+    end
+
+    it 'drops a detected edge to an object defined later in a file ignored by its object name' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'app.f')], ignored_dependencies: ['f'])
+      schema_file = stub_db_object('schema', kind: :relation, object_name: 't',
+                                             extra_definitions: [build_definition(:function, 'f', 'app.f')])
+      subject.objects.push(consumer, schema_file)
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER SCHEMA])
+    end
+
+    it 'drops a detected edge to a relation defined later in a file ignored by a kindless name' do
+      consumer = stub_db_object('consumer', references: [build_reference(:relation, 'foo')], ignored_dependencies: ['foo'])
+      schema_file = stub_db_object('schema', kind: :function, object_name: 'g',
+                                             extra_definitions: [build_definition(:relation, 'foo')])
+      subject.objects.push(consumer, schema_file)
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[CONSUMER SCHEMA])
+    end
+
+    it 'keeps a detected edge to an object defined later in a file when another later object is ignored' do
+      consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')], ignored_dependencies: ['g'])
+      schema_file = stub_db_object('schema', kind: :relation, object_name: 't',
+                                             extra_definitions: [build_definition(:function, 'f'),
+                                                                 build_definition(:function, 'g')])
+      subject.objects.push(consumer, schema_file)
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[SCHEMA CONSUMER])
+    end
+
     it 'keeps the candidates of an ambiguous reference that are not ignored' do
       consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')], ignored_dependencies: ['f_int'])
       subject.objects.push(
