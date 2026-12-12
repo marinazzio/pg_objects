@@ -74,7 +74,10 @@ RSpec.describe PgObjects::DbObject do
   context 'with an injected parser' do
     subject(:db_object) { described_class.new(file_path, parser:) }
 
-    let(:parser) { instance_double(PgObjects::Parser, fetch_references: [reference], fetch_definitions: [definition]) }
+    let(:parser) do
+      instance_double(PgObjects::Parser, fetch_references: [reference], fetch_definitions: [definition], fetch_directives: directives)
+    end
+    let(:directives) { { depends_on: ['a'], ignore_dependency: ['b'], no_auto_dependencies: true } }
     let(:reference) { PgObjects::ParsedObject::Reference.new(kind: :relation, name: 't') }
     let(:definition) { PgObjects::ParsedObject::Definition.new(kind: :relation, name: 'u', qualified_name: 'u') }
 
@@ -96,6 +99,16 @@ RSpec.describe PgObjects::DbObject do
       2.times { db_object.definitions }
 
       expect(parser).to have_received(:fetch_definitions).once
+    end
+
+    it 'reads all directives with a single parser call', :aggregate_failures do
+      expect([db_object.dependencies, db_object.ignored_dependencies, db_object.no_auto_dependencies?])
+        .to eq([['a'], ['b'], true])
+      expect(parser).to have_received(:fetch_directives).once
+    end
+
+    it 'does not expose the raw directives' do
+      expect(db_object).not_to respond_to(:directives)
     end
   end
 
@@ -132,6 +145,33 @@ RSpec.describe PgObjects::DbObject do
 
     it 'returns the parsed dependency names' do
       expect(db_object.create.dependencies).to include('another')
+    end
+  end
+
+  it 'has no ignored dependencies when the source has no directives' do
+    expect(db_object.create.ignored_dependencies).to eq([])
+  end
+
+  it 'keeps auto-detected dependencies enabled when the source has no directives' do
+    expect(db_object.create.no_auto_dependencies?).to be(false)
+  end
+
+  context 'when the source has ignore_dependency and no_auto_dependencies directives' do
+    let(:file_path) do
+      create_file_with 'db_object', 'escaped.sql', <<~SQL
+        --!ignore_dependency foo, bar
+        --!no_auto_dependencies
+        SELECT 1;
+      SQL
+      fixtures_list('db_object', 'sql').grep(/escaped/).first
+    end
+
+    it 'returns the names of ignored dependencies' do
+      expect(db_object.create.ignored_dependencies).to eq(%w[foo bar])
+    end
+
+    it 'disables auto-detected dependencies' do
+      expect(db_object.create.no_auto_dependencies?).to be(true)
     end
   end
 end

@@ -14,6 +14,11 @@
 #   dependencies
 # [definitions] objects defined by the statements of the SQL (the first one and any
 #   later ones), which detected references resolve to
+# [dependencies] names listed by +depends_on+ directives
+# [ignored_dependencies] names listed by +ignore_dependency+ directives, whose
+#   detected dependencies are dropped
+# [no_auto_dependencies?] true when a +no_auto_dependencies+ directive turns
+#   detection off for the file
 class PgObjects::DbObject
   include Memery
 
@@ -44,7 +49,17 @@ class PgObjects::DbObject
 
   memoize
   def dependencies
-    parser.fetch_directives[:depends_on]
+    directives[:depends_on]
+  end
+
+  memoize
+  def ignored_dependencies
+    directives[:ignore_dependency]
+  end
+
+  memoize
+  def no_auto_dependencies?
+    directives[:no_auto_dependencies]
   end
 
   memoize
@@ -65,5 +80,12 @@ class PgObjects::DbObject
   memoize
   def sql_query
     File.read(full_name)
+  end
+
+  private
+
+  memoize
+  def directives
+    parser.fetch_directives
   end
 end

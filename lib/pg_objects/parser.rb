@@ -15,10 +15,21 @@ require 'pg_query'
 #
 # name_of_dependency: short or full name of object as well as object_name
 #
+# Automatically detected dependencies are tuned per file with
+#
+#    --!ignore_dependency name_a, name_b
+#    --!no_auto_dependencies
+#
+# +ignore_dependency+ takes names the same way as +depends_on+ and drops the
+# detected dependencies on those objects; +no_auto_dependencies+ takes no names
+# and turns detection off for the file. Neither affects +depends_on+.
+#
 class PgObjects::Parser
   include Import['parsed_object_factory']
 
   DEPENDS_ON_DIRECTIVE = /\A(?:--|#)!depends_on\s+(.+)/
+  IGNORE_DEPENDENCY_DIRECTIVE = /\A(?:--|#)!ignore_dependency\s+(.+)/
+  NO_AUTO_DEPENDENCIES_DIRECTIVE = /\A(?:--|#)!no_auto_dependencies(?:\s|\z)/
 
   def load(source)
     @source = source
@@ -30,7 +41,9 @@ class PgObjects::Parser
 
   def fetch_directives
     {
-      depends_on: fetch_dependencies
+      depends_on: directive_names(DEPENDS_ON_DIRECTIVE),
+      ignore_dependency: directive_names(IGNORE_DEPENDENCY_DIRECTIVE),
+      no_auto_dependencies: @source.each_line.any?(NO_AUTO_DEPENDENCIES_DIRECTIVE)
     }
   end
 
@@ -96,9 +109,10 @@ class PgObjects::Parser
     end
   end
 
-  def fetch_dependencies
+  # Names listed by every line of the source matching +directive+, in order.
+  def directive_names(directive)
     @source.each_line.flat_map do |line|
-      match = DEPENDS_ON_DIRECTIVE.match(line)
+      match = directive.match(line)
       match ? match[1].split(/[\s,]+/).reject(&:empty?) : []
     end
   end

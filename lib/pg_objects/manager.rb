@@ -91,22 +91,35 @@ class PgObjects::Manager
   # references and self-references are skipped, ambiguous ones yield every
   # candidate. Objects of the other before/after set are never loaded
   # together with +obj+, so references to them are unmatched as well.
+  # Nothing is detected for a file with +no_auto_dependencies+.
   def detected_dependencies(obj)
     return [] unless config.auto_detect_dependencies
+    return [] if obj.no_auto_dependencies?
 
     obj.references.uniq.flat_map { |reference| resolve_reference(reference, obj) }
   end
 
   def resolve_reference(reference, referrer)
     candidates = @references_index.fetch([reference.kind, reference.name], []) - [referrer]
-    log_detected_edge(referrer, reference, candidates) unless candidates.empty?
-    candidates
+    ignored, kept = candidates.partition { |candidate| ignored_edge?(referrer, reference, candidate) }
+    log_edge('ignored detected dependency', referrer, reference, ignored) unless ignored.empty?
+    log_edge('detected dependency', referrer, reference, kept) unless kept.empty?
+    kept
   end
 
-  def log_detected_edge(referrer, reference, candidates)
+  # An +ignore_dependency+ entry drops the edge when it names the candidate the
+  # way +depends_on+ would (file name, path, object name, qualified object
+  # name) or equals the referenced name itself, which also covers objects
+  # defined by later statements of the candidate file. Entries matching
+  # nothing are skipped silently.
+  def ignored_edge?(referrer, reference, candidate)
+    referrer.ignored_dependencies.intersect?(object_keys(candidate) + [reference.name])
+  end
+
+  def log_edge(label, referrer, reference, candidates)
     files = candidates.map { |candidate| File.basename(candidate.full_name) }
     files_note = files.size == 1 ? files[0] : "#{files.size} candidates: #{files.join(', ')}"
-    logger.debug("detected dependency #{referrer.name} -> #{reference.name} (#{files_note})")
+    logger.debug("#{label} #{referrer.name} -> #{reference.name} (#{files_note})")
   end
 
   # Resolution chain that closed the cycle: from the first occurrence of the
@@ -119,10 +132,13 @@ class PgObjects::Manager
 
   def build_objects_index
     @objects_index = objects.each_with_object({}) do |obj, index|
-      [obj.name, obj.full_name, obj.object_name, obj.qualified_object_name].compact.uniq.each do |key|
-        (index[key] ||= []) << obj
-      end
+      object_keys(obj).each { |key| (index[key] ||= []) << obj }
     end
+  end
+
+  # Names a +depends_on+ directive may use for +obj+.
+  def object_keys(obj)
+    [obj.name, obj.full_name, obj.object_name, obj.qualified_object_name].compact.uniq
   end
 
   # Index for detected references, keyed by [kind, name] so same-named objects

@@ -350,5 +350,74 @@ RSpec.describe PgObjects::Parser do
         expect(deps).to eq([])
       end
     end
+
+    context 'with ignore_dependency and no_auto_dependencies directives' do
+      let(:source) { "--!depends_on foo\n--!ignore_dependency bar\n--!no_auto_dependencies\nSELECT 1;" }
+
+      it 'collects only the depends_on names' do
+        expect(deps).to eq(['foo'])
+      end
+    end
+  end
+
+  it 'fetches every directive kind', :aggregate_failures do
+    directives = described_class.new.load("--!depends_on a\n#!ignore_dependency b\n--!no_auto_dependencies\nSELECT 1;")
+                                .fetch_directives
+
+    expect(directives).to eq(depends_on: ['a'], ignore_dependency: ['b'], no_auto_dependencies: true)
+  end
+
+  it 'fetches empty directives from a source without any' do
+    expect(described_class.new.load('SELECT 1;').fetch_directives)
+      .to eq(depends_on: [], ignore_dependency: [], no_auto_dependencies: false)
+  end
+
+  describe 'ignore_dependency directives' do
+    subject(:ignored) { described_class.new.load(source).fetch_directives[:ignore_dependency] }
+
+    where(:case_name, :source, :expected) do
+      'a --! prefix'                      | "--!ignore_dependency foo\nSELECT 1;"                           | %w[foo]
+      'a #! prefix'                       | "#!ignore_dependency foo\nSELECT 1;"                            | %w[foo]
+      'a tab before the name'             | "--!ignore_dependency\tfoo\nSELECT 1;"                          | %w[foo]
+      'comma-separated names'             | "--!ignore_dependency foo, bar,baz\nSELECT 1;"                  | %w[foo bar baz]
+      'whitespace-separated names'        | "--!ignore_dependency foo bar\nSELECT 1;"                       | %w[foo bar]
+      'leading and trailing commas'       | "--!ignore_dependency ,foo, bar,  \nSELECT 1;"                  | %w[foo bar]
+      'repeated directives'               | "--!ignore_dependency foo\nSELECT 1;\n--!ignore_dependency bar" | %w[foo bar]
+      'qualified names and paths'         | "--!ignore_dependency app.foo, views/bar.sql\nSELECT 1;"        | %w[app.foo views/bar.sql]
+      'a leading-indented directive'      | "  --!ignore_dependency foo\nSELECT 1;"                         | []
+      'a directive with no name'          | "--!ignore_dependency\nSELECT 1;"                               | []
+      'a longer directive name'           | "--!ignore_dependency_x foo\nSELECT 1;"                         | []
+      'a depends_on directive only'       | "--!depends_on foo\nSELECT 1;"                                  | []
+    end
+
+    with_them do
+      it 'collects the names to ignore' do
+        expect(ignored).to eq(expected)
+      end
+    end
+  end
+
+  describe 'no_auto_dependencies directive' do
+    subject(:disabled) { described_class.new.load(source).fetch_directives[:no_auto_dependencies] }
+
+    where(:case_name, :source, :expected) do
+      'a --! prefix'                  | "--!no_auto_dependencies\nSELECT 1;"                   | true
+      'a #! prefix'                   | "#!no_auto_dependencies\nSELECT 1;"                    | true
+      'trailing whitespace'           | "--!no_auto_dependencies  \nSELECT 1;"                 | true
+      'a trailing note'               | "--!no_auto_dependencies order is manual\nSELECT 1;"   | true
+      'the last line without newline' | "SELECT 1;\n--!no_auto_dependencies"                   | true
+      'a repeated directive'          | "--!no_auto_dependencies\n--!no_auto_dependencies\n"   | true
+      'no directive'                  | "SELECT 1;\n"                                          | false
+      'a leading-indented directive'  | " --!no_auto_dependencies\nSELECT 1;"                  | false
+      'a longer directive name'       | "--!no_auto_dependencies_foo\nSELECT 1;"               | false
+      'a directive glued to text'     | "--!no_auto_dependenciesfoo\nSELECT 1;"                | false
+      'the directive in mid-line'     | "SELECT 1; --!no_auto_dependencies\n"                  | false
+    end
+
+    with_them do
+      it 'tells whether detection is disabled' do
+        expect(disabled).to be(expected)
+      end
+    end
   end
 end
