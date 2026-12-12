@@ -36,6 +36,18 @@ RSpec.describe PgObjects::ParsedObject::Reference do
     expect(described_class.new(kind: :type, name: 'foo')).not_to eq(described_class.new(kind: :function, name: 'foo'))
   end
 
+  it 'does not accept a shell type by default' do
+    expect(described_class.new(kind: :type, name: 'foo').accepts_shell).to be(false)
+  end
+
+  it 'keeps the accepts_shell flag' do
+    expect(described_class.new(kind: :type, name: 'foo', accepts_shell: true).accepts_shell).to be(true)
+  end
+
+  it 'differs from a reference that accepts a shell type' do
+    expect(described_class.new(kind: :type, name: 'foo')).not_to eq(described_class.new(kind: :type, name: 'foo', accepts_shell: true))
+  end
+
   it 'builds an unqualified name when no schema is given' do
     expect(described_class.build(:function, 'foo').name).to eq('foo')
   end

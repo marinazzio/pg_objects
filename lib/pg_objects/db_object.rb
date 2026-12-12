@@ -11,6 +11,7 @@
 # [kind] kind of reference that resolves to the object (+:relation+, +:function+,
 #   +:type+, +:operator+), nil when nothing can reference it or parsing failed
 # [references] objects referenced by the SQL, detected for automatic dependencies
+# [shell_type?] whether the SQL declares a shell type (+CREATE TYPE name;+)
 class PgObjects::DbObject
   include Memery
 
@@ -52,6 +53,11 @@ class PgObjects::DbObject
   memoize
   def references
     parser.fetch_references
+  end
+
+  memoize
+  def shell_type?
+    parser.fetch_shell_type
   end
 
   memoize

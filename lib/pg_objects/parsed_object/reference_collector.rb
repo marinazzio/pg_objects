@@ -14,10 +14,12 @@
 # SQL-standard spellings of built-in types (+int+, +varchar+, ...) that way, and
 # no managed object lives in +pg_catalog+.
 #
-# Names keep the schema the SQL gives them. Unqualified relations named like
-# a CTE of the walked subtree are dropped: they read the CTE, not a relation.
-# CTE scoping is not tracked, so a real relation sharing a CTE name anywhere in
-# the subtree is dropped too, unless it is schema-qualified.
+# Names keep the schema the SQL gives them. An unqualified relation that names
+# a CTE visible where it appears reads the CTE, not a relation, and is dropped.
+# CTE visibility follows PostgreSQL: a CTE is visible in the main query of its
+# WITH clause and in the CTEs after it in that clause, not in its own body;
+# under WITH RECURSIVE every CTE of the clause is visible in every CTE body.
+# A CTE of a subquery is not visible outside that subquery.
 #
 # References come in walk order, each once.
 #
@@ -63,31 +65,39 @@ class PgObjects::ParsedObject::ReferenceCollector
 
   def initialize
     @references = []
-    @cte_names = []
   end
 
   def collect(nodes)
-    nodes.each { |node| walk(node) }
-    @references.uniq.reject { |reference| cte_reference?(reference) }
+    nodes.each { |node| walk(node, []) }
+    @references.uniq
   end
 
   private
 
-  def walk(node)
-    visit(node)
-    children(node).each { |child| walk(child) }
+  # +ctes+ holds the names of the CTEs visible at +node+. A PgQuery::Node
+  # wraps one node in a oneof of every node type, so only the field that is set
+  # is followed instead of scanning all of them.
+  def walk(node, ctes)
+    case node
+    when PgQuery::Node
+      walk(node[node.node.to_s], ctes)
+    when Google::Protobuf::RepeatedField
+      node.each { |child| walk(child, ctes) }
+    when PgQuery::WithClause
+      walk_with_clause(node, ctes)
+    when Google::Protobuf::MessageExts
+      walk_message(node, ctes)
+    end
   end
 
-  def visit(node)
+  def visit(node, ctes)
     case node
     when PgQuery::RangeVar
-      @references << PgObjects::ParsedObject::Reference.build(:relation, node.relname, schema: node.schemaname)
+      add_relation(node, ctes)
     when PgQuery::FuncCall
       @references << self.class.name_list_reference(:function, node.funcname)
     when PgQuery::TypeName
       visit_type_name(node)
-    when PgQuery::CommonTableExpr
-      @cte_names << node.ctename
     end
   end
 
@@ -100,22 +110,39 @@ class PgObjects::ParsedObject::ReferenceCollector
     end
   end
 
-  # A PgQuery::Node wraps one node in a oneof of every node type, so only the
-  # field that is set is followed instead of scanning all of them.
-  def children(node)
-    case node
-    when PgQuery::Node
-      [node[node.node.to_s]]
-    when Google::Protobuf::RepeatedField
-      node
-    when Google::Protobuf::MessageExts
-      node.class.descriptor.map { |field| field.get(node) }
-    else
-      []
+  def add_relation(node, ctes)
+    return if node.schemaname.empty? && ctes.include?(node.relname)
+
+    @references << PgObjects::ParsedObject::Reference.build(:relation, node.relname, schema: node.schemaname)
+  end
+
+  # The CTEs of a statement's WITH clause are visible in the rest of the
+  # statement; the clause itself is walked with the outer CTEs only.
+  def walk_message(node, ctes)
+    visit(node, ctes)
+    with_clause = with_clause_of(node)
+    inner_ctes = with_clause ? ctes + cte_names(with_clause) : ctes
+
+    node.class.descriptor.each do |field|
+      value = field.get(node)
+      walk(value, value.equal?(with_clause) ? ctes : inner_ctes)
     end
   end
 
-  def cte_reference?(reference)
-    reference.kind == :relation && @cte_names.include?(reference.name)
+  def walk_with_clause(with_clause, ctes)
+    names = cte_names(with_clause)
+
+    with_clause.ctes.each_with_index do |cte, index|
+      visible = with_clause.recursive ? names : names.first(index)
+      walk(cte.common_table_expr.ctequery, ctes + visible)
+    end
+  end
+
+  def with_clause_of(node)
+    node.class.descriptor.lookup('with_clause')&.get(node)
+  end
+
+  def cte_names(with_clause)
+    with_clause.ctes.map { |cte| cte.common_table_expr.ctename }
   end
 end

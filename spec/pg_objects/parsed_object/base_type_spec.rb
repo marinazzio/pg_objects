@@ -39,6 +39,19 @@ RSpec.describe PgObjects::ParsedObject::BaseType do
     it 'references nothing' do
       expect(subject.references).to eq([])
     end
+
+    it 'is a shell type' do
+      expect(subject).to be_shell_type
+    end
+  end
+
+  it 'raises MalformedStatementError when checking a malformed statement for a shell type' do
+    expect { described_class.new(parse_statement('SELECT 1')).shell_type? }
+      .to raise_error(PgObjects::MalformedStatementError, /#{described_class}/)
+  end
+
+  it 'is not a shell type when it has a definition' do
+    expect(subject).not_to be_shell_type
   end
 
   it 'references the input and output functions' do

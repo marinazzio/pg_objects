@@ -35,6 +35,13 @@ class PgObjects::ParsedObject::Base
     []
   end
 
+  # Whether the statement declares a shell type (+CREATE TYPE name;+), the
+  # placeholder PostgreSQL uses so functions can name a type before it is
+  # defined. False by default.
+  def shell_type?
+    false
+  end
+
   # Schema-qualified name (+schema.name+) when a schema is present, otherwise
   # the same as +name+. Used to disambiguate same-named objects across schemas.
   def qualified_name

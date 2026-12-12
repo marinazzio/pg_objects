@@ -17,6 +17,11 @@ class PgObjects::ParsedObject::BaseType < PgObjects::ParsedObject::Base
     extract_name { stmt.define_stmt.defnames.last.string.sval }
   end
 
+  # A shell type has no definition options.
+  def shell_type?
+    extract_name { stmt.define_stmt.definition.empty? }
+  end
+
   # The support functions (input, output, receive, send, typmod, analyze,
   # subscript) and the ELEMENT and LIKE types.
   def references

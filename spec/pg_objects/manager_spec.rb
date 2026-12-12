@@ -421,6 +421,40 @@ RSpec.describe PgObjects::Manager do
       expect(executed).to eq(%w[CONSUMER F])
     end
 
+    it 'resolves a reference that accepts a shell type to the shell type only' do
+      consumer = stub_db_object('b_in', kind: :function, references: [build_reference(:type, 'b', accepts_shell: true)])
+      subject.objects.push(
+        stub_db_object('b', kind: :type, references: [build_reference(:function, 'b_in')]),
+        consumer,
+        stub_db_object('b_shell', kind: :type, object_name: 'b', shell_type: true)
+      )
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[B_SHELL B_IN B])
+    end
+
+    it 'resolves a reference that accepts a shell type to every candidate when none is a shell type' do
+      consumer = stub_db_object('consumer', references: [build_reference(:type, 'b', accepts_shell: true)])
+      subject.objects.push(consumer, stub_db_object('b', kind: :type))
+
+      subject.create_objects
+
+      expect(executed).to eq(%w[B CONSUMER])
+    end
+
+    it 'resolves a reference that needs the full type to the shell type and the full definition', :aggregate_failures do
+      consumer = stub_db_object('consumer', references: [build_reference(:type, 'b')])
+      subject.objects.push(
+        consumer, stub_db_object('b', kind: :type), stub_db_object('b_shell', kind: :type, object_name: 'b', shell_type: true)
+      )
+
+      subject.create_objects
+
+      expect(executed.first(2)).to contain_exactly('B', 'B_SHELL')
+      expect(executed.last).to eq('CONSUMER')
+    end
+
     it 'never matches objects whose name could not be parsed' do
       consumer = stub_db_object('consumer', references: [build_reference(:function, 'f')])
       unparsed = stub_db_object('f', kind: :function)
