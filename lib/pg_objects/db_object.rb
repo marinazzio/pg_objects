@@ -10,7 +10,10 @@
 #   present, otherwise same as object_name; nil if parsing failed
 # [kind] kind of reference that resolves to the object (+:relation+, +:function+,
 #   +:type+, +:operator+), nil when nothing can reference it or parsing failed
-# [references] objects referenced by the SQL, detected for automatic dependencies
+# [references] objects referenced by any statement of the SQL, detected for automatic
+#   dependencies
+# [definitions] objects defined by the statements of the SQL (the first one and any
+#   later ones), which detected references resolve to
 class PgObjects::DbObject
   include Memery
 
@@ -52,6 +55,11 @@ class PgObjects::DbObject
   memoize
   def references
     parser.fetch_references
+  end
+
+  memoize
+  def definitions
+    parser.fetch_definitions
   end
 
   memoize

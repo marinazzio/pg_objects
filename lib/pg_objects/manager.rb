@@ -126,26 +126,34 @@ class PgObjects::Manager
   end
 
   # Index for detected references, keyed by [kind, name] so same-named objects
-  # of different kinds (a table and a function +foo+) never collide. An object
-  # in a named schema is keyed by its qualified name only; an unqualified or
-  # +public+-qualified object answers to both +name+ and +public.name+. Other
-  # entries of the search_path are not considered. Objects without a kind land
-  # under a nil kind, which no reference carries, so they are never matched.
+  # of different kinds (a table and a function +foo+) never collide. A file is
+  # indexed under every object its statements define, so a reference to an
+  # object defined by a later statement of a file resolves to that file, and a
+  # file referring to its own objects resolves to itself and is skipped. An
+  # object in a named schema is keyed by its qualified name only; an
+  # unqualified or +public+-qualified object answers to both +name+ and
+  # +public.name+. Other entries of the search_path are not considered.
+  # Objects without a kind land under a nil kind, which no reference carries,
+  # so they are never matched.
   def build_references_index
     @references_index = objects.each_with_object({}) do |obj, index|
-      reference_kinds(obj).product(reference_names(obj)).each { |key| (index[key] ||= []) << obj }
+      reference_keys(obj).each { |key| (index[key] ||= []) << obj }
     end
+  end
+
+  def reference_keys(obj)
+    obj.definitions.flat_map { |definition| reference_kinds(definition).product(reference_names(definition)) }.uniq
   end
 
   # A table, view or materialized view also defines a composite type of the
   # same name (its row type), so relations answer to type references too.
-  def reference_kinds(obj)
-    obj.kind == :relation ? %i[relation type] : [obj.kind]
+  def reference_kinds(definition)
+    definition.kind == :relation ? %i[relation type] : [definition.kind]
   end
 
-  def reference_names(obj)
-    public_names = [obj.object_name, "public.#{obj.object_name}"]
-    public_names.include?(obj.qualified_object_name) ? public_names : [obj.qualified_object_name]
+  def reference_names(definition)
+    public_names = [definition.name, "public.#{definition.name}"]
+    public_names.include?(definition.qualified_name) ? public_names : [definition.qualified_name]
   end
 
   def find_object(dep_name, referrer = nil)

@@ -476,6 +476,43 @@ RSpec.describe 'Manager integration with real fixtures' do
     end
   end
 
+  context 'with a multi-statement file' do
+    let(:sql_report) { "CREATE VIEW report AS SELECT f(id) FROM v;\n" }
+    let(:sql_schema) do
+      <<~SQL
+        CREATE TABLE t (id integer, parent_id integer);
+        CREATE INDEX t_idx ON t (id);
+        CREATE FUNCTION f(i integer) RETURNS integer LANGUAGE sql RETURN i;
+        CREATE VIEW v AS SELECT f(id) AS id FROM t;
+        ALTER TABLE t ADD CONSTRAINT t_parent_fk FOREIGN KEY (parent_id) REFERENCES parents (id);
+        GRANT SELECT ON v TO PUBLIC;
+      SQL
+    end
+    let(:sql_parents) { "CREATE TABLE parents (id integer PRIMARY KEY);\n" }
+
+    before do
+      allow(config).to receive(:auto_detect_dependencies).and_return(true)
+
+      # The report uses objects defined by later statements of the schema
+      # file, and only a later statement of the schema file names parents.
+      create_file_with('integration', '1_report.sql', sql_report)
+      create_file_with('integration', '2_schema.sql', sql_schema)
+      create_file_with('integration', '3_parents.sql', sql_parents)
+    end
+
+    it 'orders the file by the references of all its statements and resolves its later objects' do
+      manager.load_files(:before).create_objects
+
+      expect(executed).to eq([sql_parents, sql_schema, sql_report])
+    end
+
+    it 'logs no edge from the file to the objects it defines itself' do
+      manager.load_files(:before).create_objects
+
+      expect(logger).not_to have_received(:debug).with(/detected dependency 2_schema -> (t|f|v) /)
+    end
+  end
+
   context 'with mixed file extensions' do
     let(:extensions) { %w[sql txt] }
 

@@ -66,11 +66,17 @@ RSpec.describe PgObjects::DbObject do
     expect(db_object.create.references).to eq([])
   end
 
+  it 'has the definition of the parsed object' do
+    expect(db_object.create.definitions)
+      .to eq([PgObjects::ParsedObject::Definition.new(kind: :function, name: 'my_function', qualified_name: 'my_function')])
+  end
+
   context 'with an injected parser' do
     subject(:db_object) { described_class.new(file_path, parser:) }
 
-    let(:parser) { instance_double(PgObjects::Parser, fetch_references: [reference]) }
+    let(:parser) { instance_double(PgObjects::Parser, fetch_references: [reference], fetch_definitions: [definition]) }
     let(:reference) { PgObjects::ParsedObject::Reference.new(kind: :relation, name: 't') }
+    let(:definition) { PgObjects::ParsedObject::Definition.new(kind: :relation, name: 'u', qualified_name: 'u') }
 
     it 'returns the references fetched by the parser' do
       expect(db_object.references).to eq([reference])
@@ -80,6 +86,16 @@ RSpec.describe PgObjects::DbObject do
       2.times { db_object.references }
 
       expect(parser).to have_received(:fetch_references).once
+    end
+
+    it 'returns the definitions fetched by the parser' do
+      expect(db_object.definitions).to eq([definition])
+    end
+
+    it 'memoizes the definitions' do
+      2.times { db_object.definitions }
+
+      expect(parser).to have_received(:fetch_definitions).once
     end
   end
 

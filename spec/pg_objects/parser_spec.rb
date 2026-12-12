@@ -2,6 +2,7 @@
 
 RSpec.describe PgObjects::Parser do
   include SourceHelpers
+  include DbObjectHelpers
 
   using RSpec::Parameterized::TableSyntax
 
@@ -24,6 +25,13 @@ RSpec.describe PgObjects::Parser do
       parser.load(function_source('first_func')).fetch_object_name
 
       expect(parser.load(function_source('second_func')).fetch_object_name).to eq('second_func')
+    end
+
+    it 'returns definitions from the most recently loaded source' do
+      parser.load(function_source('first_func')).fetch_definitions
+
+      expect(parser.load(function_source('second_func')).fetch_definitions)
+        .to eq([build_definition(:function, 'second_func')])
     end
 
     it 'returns directives from the most recently loaded source' do
@@ -67,7 +75,10 @@ RSpec.describe PgObjects::Parser do
 
     let(:factory) { class_double(PgObjects::ParsedObjectFactory) }
 
-    before { allow(factory).to receive(:create_object).and_raise(NoMethodError, 'undefined method') }
+    before do
+      allow(factory).to receive(:create_object).and_raise(NoMethodError, 'undefined method')
+      allow(factory).to receive(:recognize).and_raise(NoMethodError, 'undefined method')
+    end
 
     it 'no longer swallows the NoMethodError' do
       expect { parser.fetch_object_name }.to raise_error(NoMethodError, 'undefined method')
@@ -80,6 +91,10 @@ RSpec.describe PgObjects::Parser do
     it 'does not swallow the NoMethodError when fetching references' do
       expect { parser.fetch_references }.to raise_error(NoMethodError, 'undefined method')
     end
+
+    it 'does not swallow the NoMethodError when fetching definitions' do
+      expect { parser.fetch_definitions }.to raise_error(NoMethodError, 'undefined method')
+    end
   end
 
   context 'when fetching references and kind' do
@@ -87,9 +102,11 @@ RSpec.describe PgObjects::Parser do
 
     let(:factory) { class_double(PgObjects::ParsedObjectFactory) }
     let(:reference) { PgObjects::ParsedObject::Reference.new(kind: :function, name: 'f') }
-    let(:parsed_object) { instance_double(PgObjects::ParsedObject::Base, references: [reference], kind: :relation) }
+    let(:parsed_object) do
+      instance_double(PgObjects::ParsedObject::Base, references: [reference], kind: :relation, name: 't', qualified_name: 't')
+    end
 
-    before { allow(factory).to receive(:create_object).and_return(parsed_object) }
+    before { allow(factory).to receive_messages(create_object: parsed_object, recognize: parsed_object) }
 
     it 'fetches references from the parsed object' do
       expect(parser.fetch_references).to eq([reference])
@@ -97,6 +114,13 @@ RSpec.describe PgObjects::Parser do
 
     it 'fetches the kind from the parsed object' do
       expect(parser.fetch_object_kind).to eq(:relation)
+    end
+
+    it 'recognizes each statement once for references and definitions together' do
+      parser.fetch_references
+      parser.fetch_definitions
+
+      expect(factory).to have_received(:recognize).once
     end
   end
 
@@ -122,6 +146,80 @@ RSpec.describe PgObjects::Parser do
 
   it 'fetches nil kind when the SQL cannot be parsed' do
     expect(described_class.new.load('THIS IS NOT VALID SQL ;;;').fetch_object_kind).to be_nil
+  end
+
+  context 'with a multi-statement source' do
+    let(:source) do
+      <<~SQL
+        CREATE TABLE t (id int, parent_id int);
+        CREATE INDEX t_idx ON t (id);
+        CREATE FUNCTION app.f(i int) RETURNS int LANGUAGE sql RETURN i;
+        CREATE VIEW v AS SELECT app.f(id) FROM t JOIN parents USING (id);
+        ALTER TABLE t ADD CONSTRAINT t_fk FOREIGN KEY (parent_id) REFERENCES grandparents (id);
+        GRANT SELECT ON v TO PUBLIC;
+      SQL
+    end
+
+    it 'fetches the object name from the first statement' do
+      expect(subject.fetch_object_name).to eq('t')
+    end
+
+    it 'fetches the object kind from the first statement' do
+      expect(subject.fetch_object_kind).to eq(:relation)
+    end
+
+    it 'fetches the references of every statement, each once' do
+      expect(subject.fetch_references).to eq(
+        [
+          build_reference(:relation, 't'),
+          build_reference(:function, 'app.f'),
+          build_reference(:relation, 'parents'),
+          build_reference(:relation, 'grandparents'),
+          build_reference(:relation, 'v')
+        ]
+      )
+    end
+
+    it 'fetches a definition for every statement that defines a known object' do
+      expect(subject.fetch_definitions).to eq(
+        [
+          build_definition(:relation, 't'),
+          build_definition(nil, 't_idx'),
+          build_definition(:function, 'f', 'app.f'),
+          build_definition(:relation, 'v')
+        ]
+      )
+    end
+  end
+
+  context 'with an unknown first statement followed by known objects' do
+    let(:source) do
+      <<~SQL
+        SET search_path TO public;
+        CREATE FUNCTION f() RETURNS int LANGUAGE sql RETURN 1;
+        INSERT INTO settings SELECT f();
+      SQL
+    end
+
+    it 'fetches no object name' do
+      expect(subject.fetch_object_name).to be_nil
+    end
+
+    it 'fetches the definitions of the later statements' do
+      expect(subject.fetch_definitions).to eq([build_definition(:function, 'f')])
+    end
+
+    it 'fetches the references of every statement' do
+      expect(subject.fetch_references).to eq([build_reference(:relation, 'settings'), build_reference(:function, 'f')])
+    end
+  end
+
+  it 'fetches no definitions when no statement defines a known object' do
+    expect(described_class.new.load(no_create_source).fetch_definitions).to eq([])
+  end
+
+  it 'fetches no definitions when the SQL cannot be parsed' do
+    expect(described_class.new.load('THIS IS NOT VALID SQL ;;;').fetch_definitions).to eq([])
   end
 
   describe 'depends_on edge cases' do

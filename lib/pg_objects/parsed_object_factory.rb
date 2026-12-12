@@ -2,6 +2,7 @@
 
 #
 # Returns an object of the respective class based on the provided parsed query
+# (its first statement), or on a single statement node
 #
 class PgObjects::ParsedObjectFactory
   DISPATCH = {
@@ -31,22 +32,33 @@ class PgObjects::ParsedObjectFactory
     OBJECT_TYPE: PgObjects::ParsedObject::BaseType
   }.freeze
 
+  # Parsed object of the first statement of a parsed query; raises
+  # PgObjects::UnknownObjectTypeError when it defines no known object.
   def self.create_object(input_data)
-    new(input_data).create_object
+    new(input_data.tree.stmts[0].stmt).create_object
   end
 
-  def initialize(input_data)
-    @input_data = input_data
-    @stmt = input_data.tree.stmts[0].stmt
+  # Parsed object of a single statement node, or nil when the statement
+  # defines no known object.
+  def self.recognize(stmt)
+    new(stmt).recognize
+  end
+
+  def initialize(stmt)
+    @stmt = stmt
   end
 
   def create_object
     determine_class.new(stmt)
   end
 
+  def recognize
+    dispatch_class&.new(stmt)
+  end
+
   private
 
-  attr_reader :stmt, :input_data
+  attr_reader :stmt
 
   def determine_class
     dispatch_class || raise(PgObjects::UnknownObjectTypeError, "unknown object type: #{stmt.node}")
